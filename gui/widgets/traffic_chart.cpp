@@ -53,23 +53,31 @@ QRectF TrafficChart::plotRect() const {
     return QRectF(0, kTopPad, width(), height() - kTopPad - kLabelH);
 }
 
-double TrafficChart::yMax() const {
-    quint64 peak = 1;
+double TrafficChart::perSecond(quint64 bytes) const {
+    // A point is the bytes its bucket moved; over the bucket's length that is
+    // its average speed. One-second buckets come out unchanged.
+    return double(bytes) / double(std::max(1, window_spec(window_).res));
+}
+
+double TrafficChart::peakRate() const {
+    quint64 peak = 0;
     for (const SeriesPoint& s : points_) peak = std::max({peak, s.rx, s.tx});
-    return double(peak) * kHeadroom;
+    return perSecond(peak);
+}
+
+double TrafficChart::yMax() const {
+    return std::max(1.0, peakRate()) * kHeadroom;
 }
 
 quint64 TrafficChart::referenceValue() const {
-    quint64 peak = 0;
-    for (const SeriesPoint& p : points_) peak = std::max({peak, p.rx, p.tx});
-    return nice_floor(peak);
+    return nice_floor(quint64(peakRate()));
 }
 
 QString TrafficChart::referenceLabel() const {
-    const quint64 v = referenceValue();
-    // Per-second windows hold bytes per second, so the scale is a rate; coarser
-    // windows hold bytes per bucket, a volume.
-    return window_spec(window_).res == 1 ? format_rate(v) : format_volume(v);
+    // A speed on every window. Labelling minute and hour buckets with the bytes
+    // they held read as "120 MB" on a graph of speed, and matched nothing on the
+    // per-second windows next to it in the selector.
+    return format_rate(referenceValue());
 }
 
 void TrafficChart::paintEvent(QPaintEvent*) {
@@ -116,8 +124,6 @@ void TrafficChart::paintEvent(QPaintEvent*) {
         return;
     }
 
-    quint64 peak = 1;
-    for (const SeriesPoint& s : points_) peak = std::max({peak, s.rx, s.tx});
     const double y_max = yMax();
 
     // The axis spans the WINDOW, not the data. Spanning first-to-last point
@@ -148,7 +154,7 @@ void TrafficChart::paintEvent(QPaintEvent*) {
         QVector<QPointF> raw;
         raw.reserve(points_.size());
         for (const SeriesPoint& s : points_)
-            raw.append(QPointF(double(s.ts), double(rx ? s.rx : s.tx)));
+            raw.append(QPointF(double(s.ts), perSecond(rx ? s.rx : s.tx)));
         return monotone_smooth(raw, per_segment);
     };
     auto area = [&](const QVector<QPointF>& c) {
@@ -193,7 +199,7 @@ void TrafficChart::paintEvent(QPaintEvent*) {
 
     // One reference line at a round value, labelled - the whole y axis. A grid of
     // them would be ink with no information.
-    const quint64 ref = nice_floor(peak);
+    const quint64 ref = referenceValue();
     if (ref > 0) {
         const double ry = y_of(double(ref));
         QPen dash(t.ink_muted, 1, Qt::DashLine);

@@ -23,8 +23,11 @@ class TrafficChart : public QWidget {
 public:
     explicit TrafficChart(QWidget* parent = nullptr);
 
-    // `window` decides the units: the 5-minute window holds bytes per second, so
-    // its scale is a rate; longer windows hold bytes per bucket, a volume.
+    // Points are bytes per bucket, and `window` gives the bucket's length: one
+    // second up to 30 minutes, a minute up to a day, an hour beyond. The chart
+    // draws each point divided by its bucket length, so every window's scale is
+    // a speed - on minute and hour buckets, the average over that bucket. Bursts
+    // shorter than a bucket are flattened; the daemon keeps no per-bucket peak.
     void setSeries(const QVector<SeriesPoint>& points, Window window);
 
     // What is being drawn, before smoothing. For tests: painting is checked
@@ -32,12 +35,12 @@ public:
     const QVector<SeriesPoint>& points() const { return points_; }
     Window window() const { return window_; }
 
-    // The reference line's value and label, so a test can check the scale says
-    // something true about the data.
+    // The reference line's value, in bytes per second, and its label, so a test
+    // can check the scale says something true about the data.
     quint64 referenceValue() const;
     QString referenceLabel() const;
 
-    // Where the data is drawn, and the value at the top edge of it. Public so a
+    // Where the data is drawn, and the speed at the top edge of it. Public so a
     // pixel test can locate a value on screen from the same arithmetic the paint
     // uses, instead of hardcoding margins that drift.
     QRectF plotRect() const;
@@ -50,6 +53,9 @@ protected:
     void paintEvent(QPaintEvent*) override;
 
 private:
+    double perSecond(quint64 bytes) const;   // a point's bytes as its bucket's average speed
+    double peakRate() const;                 // the largest point, as a speed
+
     QVector<SeriesPoint> points_;
     Window window_ = Window::FiveMin;
 };

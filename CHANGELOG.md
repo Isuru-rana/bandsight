@@ -3,6 +3,11 @@
 What each release added, changed, fixed and removed. The section for a version
 is also the text of its [GitHub release](https://github.com/Isuru-rana/bandsight/releases).
 
+## [Unreleased]
+
+### Changed
+- Graph: 1 hour to 30 day windows show speed (Mb/s or MB/s), the average per minute or hour, not MB per bucket
+
 ## [0.6.1] - 2026-11-15
 
 ### Added

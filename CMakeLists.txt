@@ -348,7 +348,7 @@ if(BANDSIGHT_BUILD_TESTS)
     # The GUI's own sources minus main(), so the tests drive the real widgets.
     get_target_property(_gui_sources bandsight SOURCES)
     list(REMOVE_ITEM _gui_sources gui/main.cpp)
-    foreach(_t usage_tab settings)
+    foreach(_t usage_tab settings traffic_chart)
       add_executable(test_${_t} tests/test_${_t}.cpp ${_gui_sources})
       set_target_properties(test_${_t} PROPERTIES AUTOMOC ON AUTORCC ON)
       target_include_directories(test_${_t} PRIVATE
@@ -360,7 +360,7 @@ if(BANDSIGHT_BUILD_TESTS)
     endforeach()
     target_compile_definitions(test_settings PRIVATE
         BANDSIGHT_TEST_PROJECT_VERSION="${PROJECT_VERSION}")
-    set_tests_properties(usage_tab settings theme PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(usage_tab settings traffic_chart theme PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   endif()
 endif()
 
