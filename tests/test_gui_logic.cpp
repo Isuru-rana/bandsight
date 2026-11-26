@@ -15,6 +15,7 @@
 #include "frame_codec.h"
 #include "history_store.h"
 #include "json_frame.h"
+#include "period.h"
 #include "host_class.h"
 #include "quota.h"
 #include "store.h"
@@ -97,6 +98,74 @@ void quota_across_a_long_day(const QString& path) {
     QObject::connect(&h, &HistoryStore::quota, [&](const QuotaInfo& q) { got = q; });
     h.queryQuota(day26 + 12 * 3600);
     CHECK(got.used == 5007);
+}
+
+// The period list: rolling windows, billing cycles back to the first data,
+// and all time. A month is a billing cycle.
+void periods() {
+    const qint64 first = midnight(2026, 7, 31) + 600;
+    const qint64 now = midnight(2026, 11, 26) + 3600;
+
+    const QVector<Period> list = fixed_periods(first, now, 1);
+    CHECK(list.size() == 6);
+    if (list.size() == 6) {
+        CHECK(list[0].current && period_label(list[0]) == QLatin1String("This month"));
+        CHECK(period_label(list[1]) == QLatin1String("October 2026"));
+        CHECK(list[1].from == midnight(2026, 10, 1) && list[1].to == midnight(2026, 11, 1));
+        CHECK(!list[1].current);
+        CHECK(period_label(list[4]) == QLatin1String("July 2026"));
+        CHECK(list[5].kind == Period::Kind::AllTime);
+        CHECK(period_label(list[5]) == QLatin1String("All time"));
+        CHECK(list[5].from == midnight(2026, 7, 31));
+
+        // Keys: unique across the whole dropdown.
+        QSet<QString> keys;
+        for (const Period& p : list) keys.insert(period_key(p));
+        for (Window w : all_windows()) keys.insert(period_key(Period::rolling(w)));
+        CHECK(keys.size() == list.size() + all_windows().size());
+
+        // Graph resolution: hourly while the hourly tier holds the start.
+        CHECK(period_graph_res(list[1], now) == 3600);
+        CHECK(period_graph_res(list[5], now) == 86400);
+        Period old_month = list[1];
+        old_month.from = midnight(2025, 10, 1);
+        old_month.to = midnight(2025, 11, 1);
+        CHECK(period_graph_res(old_month, now) == 86400);
+
+        // The inclusive span the range reads take.
+        CHECK(period_span(list[1], now) == std::make_pair(midnight(2026, 10, 1), midnight(2026, 11, 1) - 1));
+        CHECK(period_span(list[0], now).second == now);
+
+        CHECK(is_live(Period::rolling(Window::FiveMin)));
+        CHECK(!is_live(list[1]) && is_fixed(list[1]) && !is_fixed(Period::rolling(Window::Day)));
+    }
+
+    // A cycle that renews on the 5th spans two months.
+    const QVector<Period> fifth = fixed_periods(first, now, 5);
+    CHECK(fifth.size() > 1 && period_label(fifth[1]) == QString::fromUtf8("5 Oct \u2013 4 Nov 2026"));
+    Period dec;
+    dec.kind = Period::Kind::Cycle;
+    dec.from = midnight(2026, 12, 5);
+    dec.to = midnight(2027, 1, 5);
+    CHECK(period_label(dec) == QString::fromUtf8("5 Dec 2026 \u2013 4 Jan 2027"));
+
+    // The month rolls over while the window is open.
+    const QVector<Period> december = fixed_periods(first, midnight(2026, 12, 1) + 5, 1);
+    CHECK(december.size() == 7);
+    if (december.size() == 7) {
+        CHECK(december[0].current && december[0].from == midnight(2026, 12, 1));
+        CHECK(period_label(december[1]) == QLatin1String("November 2026"));
+        CHECK(period_key(december[0]) == QLatin1String("cycle:this"));
+    }
+    if (!list.isEmpty()) CHECK(period_key(list[0]) == QLatin1String("cycle:this"));
+
+    // No data yet: this month and all time, which starts with this month.
+    const QVector<Period> none = fixed_periods(0, now, 1);
+    CHECK(none.size() == 2);
+    if (none.size() == 2) {
+        CHECK(none[0].current && none[1].kind == Period::Kind::AllTime);
+        CHECK(none[1].from == midnight(2026, 11, 1));
+    }
 }
 
 void frames() {
@@ -189,6 +258,7 @@ int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
 
     cycles();
+    periods();
     frames();
     zones();
     if (have_tz) {

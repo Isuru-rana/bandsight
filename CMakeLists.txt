@@ -164,6 +164,7 @@ if(BANDSIGHT_BUILD_GUI)
       gui/history_store.cpp
       gui/live_ring.cpp
       gui/models/iface_model.cpp
+      gui/period.cpp
       gui/tabs/graph_tab.cpp
       gui/tabs/iface_tab.cpp
       gui/tabs/usage_tab.cpp
@@ -333,7 +334,7 @@ if(BANDSIGHT_BUILD_TESTS)
     add_test(NAME service_names COMMAND test_service_names)
 
     add_executable(test_gui_logic tests/test_gui_logic.cpp gui/history_store.cpp
-        gui/frame_codec.cpp gui/host_class.cpp)
+        gui/frame_codec.cpp gui/host_class.cpp gui/period.cpp)
     set_target_properties(test_gui_logic PROPERTIES AUTOMOC ON)
     target_include_directories(test_gui_logic PRIVATE ${CMAKE_SOURCE_DIR}/gui)
     target_link_libraries(test_gui_logic PRIVATE bandsight_core Qt6::Core Qt6::Sql Qt6::Network)
