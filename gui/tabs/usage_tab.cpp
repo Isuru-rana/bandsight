@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "tabs/usage_tab.h"
 
+#include "period_combo.h"
+
 #include <QHBoxLayout>
 #include <QHash>
 #include <QComboBox>
@@ -40,7 +42,7 @@ UsageTab::UsageTab(QWidget* parent)
       traffic_note_(new QLabel),
       period_(new QLabel(this)),
       excluding_(new QLabel(this)),
-      window_(new QComboBox(this)) {
+      periods_(new QComboBox(this)) {
     auto* total = new Card(tr("Total"));
     auto* total_body = new QWidget;
     auto* total_box = new QVBoxLayout(total_body);
@@ -121,14 +123,14 @@ UsageTab::UsageTab(QWidget* parent)
     connect(apps_, &RankedList::rowClicked, this, &UsageTab::toggleExcluded);
     connect(hosts_list_, &RankedList::rowClicked, this, &UsageTab::toggleHostExcluded);
 
-    for (Window w : all_windows()) window_->addItem(window_label(w), int(w));
-    window_->setCurrentIndex(window_->findData(int(Window::FiveMin)));
+    fill_period_combo(periods_, fixed_);
+    periods_->setCurrentIndex(periods_->findData(period_key(Period::rolling(Window::FiveMin))));
     // The control that changes the period now sits on the screen the period
     // applies to. It used to live on the Graph tab, one tab away from every
     // number it governed - the same coupling U1 documents for the Interfaces
     // totals, and worse here because this whole screen is totals.
-    connect(window_, &QComboBox::currentIndexChanged, this, [this] {
-        emit windowChangeRequested(window());
+    connect(periods_, &QComboBox::currentIndexChanged, this, [this] {
+        emit periodChangeRequested(selectedPeriod());
     });
 
     auto* header = new QHBoxLayout;
@@ -136,7 +138,7 @@ UsageTab::UsageTab(QWidget* parent)
     header->addWidget(period_);
     header->addWidget(excluding_);
     header->addStretch();
-    header->addWidget(window_);
+    header->addWidget(periods_);
 
     auto* box = new QVBoxLayout(this);
     box->setContentsMargins(10, 10, 10, 10);
@@ -492,8 +494,18 @@ void UsageTab::updateUnattributed() {
     }
 }
 
-void UsageTab::setPeriod(const QString& label) {
-    period_->setText(tr("Everything below covers the last %1").arg(label));
+void UsageTab::setPeriod(const Period& p) {
+    if (p.kind == Period::Kind::Rolling) {
+        period_->setText(tr("Everything below covers the last %1").arg(period_label(p)));
+    } else if (p.kind == Period::Kind::AllTime) {
+        const QString since =
+            QDateTime::fromSecsSinceEpoch(p.from).toString(QStringLiteral("d MMM yyyy"));
+        period_->setText(tr("Everything below covers all time, since %1").arg(since));
+    } else if (p.current) {
+        period_->setText(tr("Everything below covers this month"));
+    } else {
+        period_->setText(tr("Everything below covers %1").arg(period_label(p)));
+    }
 }
 
 void UsageTab::setPeriodRange(qint64 from, qint64 to) {
@@ -506,17 +518,24 @@ void UsageTab::setPeriodRange(qint64 from, qint64 to) {
 
 QString UsageTab::period() const { return period_->text(); }
 
-Window UsageTab::window() const {
-    return static_cast<Window>(window_->currentData().toInt());
+Period UsageTab::selectedPeriod() const {
+    return period_from_key(periods_->currentData().toString(), fixed_);
 }
 
-void UsageTab::setWindow(Window w) {
-    const int i = window_->findData(int(w));
-    if (i < 0 || i == window_->currentIndex()) return;
-    // Blocked so reflecting the application's window does not look like the user
+void UsageTab::setFixedPeriods(const QVector<Period>& fixed) {
+    fixed_ = fixed;
+    // Blocked inside: a fallback here is reflected from the graph's own, which
+    // MainWindow pushes back through selectPeriod.
+    fill_period_combo(periods_, fixed_);
+}
+
+void UsageTab::selectPeriod(const Period& p) {
+    const int i = periods_->findData(period_key(p));
+    if (i < 0 || i == periods_->currentIndex()) return;
+    // Blocked so reflecting the application's period does not look like the user
     // asking to change it, which would bounce straight back to MainWindow.
-    const QSignalBlocker block(window_);
-    window_->setCurrentIndex(i);
+    const QSignalBlocker block(periods_);
+    periods_->setCurrentIndex(i);
 }
 
 void UsageTab::setSeries(const QVector<SeriesPoint>& points) {

@@ -8,6 +8,7 @@
 
 #include "about.h"
 #include "frame_types.h"
+#include "period.h"
 
 class QCloseEvent;
 class QLabel;
@@ -67,7 +68,7 @@ private:
     void onHello(const HelloInfo& h);
     void startOpen();                 // idempotent; the only caller of open()
     void refreshFromHistory();        // totals, plus series when not on the ring
-    void requestSeries(Window w, QSet<int> ifindexes, qint64 now);
+    void requestSeries(Period p, QSet<int> ifindexes, qint64 now);
     void applyVisible(QSet<int> v);
 
     LiveClient* live_;

@@ -6,6 +6,7 @@
 
 #include "frame_types.h"
 #include "live_ring.h"
+#include "period.h"
 
 class QComboBox;
 
@@ -31,12 +32,17 @@ class GraphTab : public QWidget {
 public:
     explicit GraphTab(QWidget* parent = nullptr);
 
-    Window window() const;
+    Period period() const;
 
-    // The window is application-wide, not per-tab: the Usage screen sets it too,
-    // and a period that differed between tabs would make "everything below
+    // The period is application-wide, not per-tab: the Usage screen sets it
+    // too, and a period that differed between tabs would make "everything below
     // covers the last 30 days" false the moment you switched.
-    void setWindow(Window w);
+    void selectPeriod(const Period& p);
+
+    // The billing cycles and all time, from MainWindow (fixed_periods). Keeps
+    // the selection; when the selected entry is gone, or the period it names
+    // has moved (this month, at a rollover), announces the new one.
+    void setFixedPeriods(const QVector<Period>& fixed);
 
     // What the chart is actually plotting, for tests. Painting itself is checked
     // by pixel in the chart's own tests; these exist so the data-source wiring is
@@ -53,15 +59,15 @@ public:
 
 public slots:
     void onSample(const SampleFrame& f);
-    void onSeries(Window w, QVector<SeriesPoint> points);
+    void onSeries(Period p, QVector<SeriesPoint> points);
     void onVisibleChanged(QSet<int> visible);
     void onDisconnected();
     // Host pairs for the window, for the card's WAN/LAN bars.
     void setHostPairs(const QVector<AppHostTotal>& pairs, bool collected);
 
 signals:
-    void seriesNeeded(Window w, QSet<int> ifindexes, qint64 now);
-    void windowChanged(Window w);
+    void seriesNeeded(Period p, QSet<int> ifindexes, qint64 now);
+    void periodChanged(Period p);
 
     // Exactly what was plotted, whatever the source. The Usage timeline mirrors
     // this rather than re-deriving the series, which is what makes the 5-minute
@@ -74,11 +80,12 @@ private:
     void redraw(const QVector<SeriesPoint>& pts);
 
     LiveRing ring_;
-    // refresh() runs on a visibility toggle as well as a window change, so the
+    // refresh() runs on a visibility toggle as well as a period change, so the
     // signal is gated on the value actually moving. Without this every toggle
-    // announced a window change, and MainWindow answered each one with a fresh
+    // announced a period change, and MainWindow answered each one with a fresh
     // round of queries whose replies the supersession guard then dropped.
-    Window last_window_;
+    Period last_period_;
+    QVector<Period> fixed_;
     QSet<int> visible_;
     bool needs_seed_ = false;
 

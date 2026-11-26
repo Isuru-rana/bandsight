@@ -6,6 +6,7 @@
 #include <QHBoxLayout>
 #include <QVBoxLayout>
 
+#include "period_combo.h"
 #include "widgets/totals_card.h"
 #include "widgets/traffic_chart.h"
 
@@ -16,9 +17,9 @@ GraphTab::GraphTab(QWidget* parent)
       combo_(new QComboBox(this)),
       chart_(new TrafficChart(this)),
       totals_(new TotalsCard(this)) {
-    for (Window w : all_windows()) combo_->addItem(window_label(w), int(w));
+    fill_period_combo(combo_, fixed_);
     // Five minutes is the window a monitor is normally watched on.
-    combo_->setCurrentIndex(combo_->findData(int(Window::FiveMin)));
+    combo_->setCurrentIndex(combo_->findData(period_key(Period::rolling(Window::FiveMin))));
 
     auto* top = new QHBoxLayout;
     top->addStretch();
@@ -29,14 +30,27 @@ GraphTab::GraphTab(QWidget* parent)
     box->addWidget(chart_, 1);
     box->addWidget(totals_);
 
-    last_window_ = window();
-    needs_seed_ = is_live(last_window_);
+    last_period_ = period();
+    needs_seed_ = is_live(last_period_);
     connect(combo_, &QComboBox::currentIndexChanged, this, &GraphTab::refresh);
     refresh();
 }
 
-Window GraphTab::window() const {
-    return static_cast<Window>(combo_->currentData().toInt());
+Period GraphTab::period() const {
+    return period_from_key(combo_->currentData().toString(), fixed_);
+}
+
+void GraphTab::selectPeriod(const Period& p) {
+    const int i = combo_->findData(period_key(p));
+    if (i >= 0) combo_->setCurrentIndex(i);   // no-op if already there: no loop
+}
+
+void GraphTab::setFixedPeriods(const QVector<Period>& fixed) {
+    fixed_ = fixed;
+    fill_period_combo(combo_, fixed_);
+    // A fallback, or this month moving on at a rollover: either way the
+    // period on screen is no longer the one the numbers were asked for.
+    if (period() != last_period_) refresh();
 }
 
 const QVector<SeriesPoint>& GraphTab::plottedPoints() const { return chart_->points(); }
@@ -49,20 +63,20 @@ void GraphTab::onSample(const SampleFrame& f) {
     for (const SampleIface& i : f.ifaces)
         if (visible_.contains(i.id)) { rx += i.rx; tx += i.tx; }
     totals_->setRates(rx, tx);
-    const Window w = window();
-    if (is_live(w)) redraw(ring_.tail(window_spec(w).range_s));
+    const Period p = period();
+    if (is_live(p)) redraw(ring_.tail(window_spec(p.window).range_s));
 }
 
-void GraphTab::onSeries(Window w, QVector<SeriesPoint> points) {
-    // A reply for a window the user has already switched away from would
+void GraphTab::onSeries(Period p, QVector<SeriesPoint> points) {
+    // A reply for a period the user has already switched away from would
     // redraw the chart with the wrong range under the wrong label.
-    if (w != window()) return;
-    if (is_live(w)) {
+    if (p != period()) return;
+    if (is_live(p)) {
         // A live window's reply is its seed, not its contents: it fills in the
         // seconds before the GUI was listening and the ring carries on from there.
         ring_.seed(points);
         needs_seed_ = false;
-        redraw(ring_.tail(window_spec(w).range_s));
+        redraw(ring_.tail(window_spec(p.window).range_s));
         return;
     }
     redraw(points);
@@ -79,38 +93,43 @@ void GraphTab::onDisconnected() {
     totals_->setRates(0, 0);
     // Not re-seeded on reconnect: history would backfill the outage with the
     // zero-filled grid, drawing a dead daemon as an idle network.
-    if (is_live(window())) redraw({});
+    if (is_live(period())) redraw({});
 }
 
 void GraphTab::setHostPairs(const QVector<AppHostTotal>& pairs, bool collected) {
     totals_->setHostPairs(pairs, collected);
 }
 
-void GraphTab::setWindow(Window w) {
-    const int i = combo_->findData(int(w));
-    if (i >= 0) combo_->setCurrentIndex(i);   // no-op if already there: no loop
-}
-
 void GraphTab::refresh() {
-    const Window w = window();
-    if (w != last_window_) {
-        last_window_ = w;
+    const Period p = period();
+    if (p != last_period_) {
+        last_period_ = p;
         // Entering a live window asks for its seed once.
-        needs_seed_ = is_live(w);
-        emit windowChanged(w);
+        needs_seed_ = is_live(p);
+        emit periodChanged(p);
     }
-    if (is_live(w)) {
-        redraw(ring_.tail(window_spec(w).range_s));
-        if (needs_seed_) emit seriesNeeded(w, visible_, QDateTime::currentSecsSinceEpoch());
+    if (is_live(p)) {
+        redraw(ring_.tail(window_spec(p.window).range_s));
+        if (needs_seed_) emit seriesNeeded(p, visible_, QDateTime::currentSecsSinceEpoch());
     } else {
-        emit seriesNeeded(w, visible_, QDateTime::currentSecsSinceEpoch());
+        emit seriesNeeded(p, visible_, QDateTime::currentSecsSinceEpoch());
     }
 }
 
 void GraphTab::redraw(const QVector<SeriesPoint>& pts) {
     // Every path into the chart - live ring, history reply, clear on disconnect -
     // goes through here, so the chart and the Usage timeline cannot disagree.
-    chart_->setSeries(pts, window());
+    const Period p = period();
+    if (is_fixed(p)) {
+        // A cycle's axis is the whole cycle, this one's future included, so a
+        // month reads left to right the same way every day of it; all time ends
+        // now.
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        chart_->setSeriesSpan(pts, period_graph_res(p, now), p.from,
+                              p.kind == Period::Kind::Cycle ? p.to : now);
+    } else {
+        chart_->setSeries(pts, p.window);
+    }
     // The card's totals are the plotted points summed - not a separate query -
     // so the numbers under the curve are exactly the area of the curve.
     quint64 rx = 0, tx = 0;

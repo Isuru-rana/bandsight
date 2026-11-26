@@ -3,10 +3,15 @@
 // the real widgets.
 // Runs on Qt's offscreen platform (set by ctest).
 #include <QApplication>
+#include <QComboBox>
 #include <QLabel>
 #include <QMouseEvent>
 
+#include <cstdlib>
+#include <ctime>
+
 #include "check.h"
+#include "period.h"
 #include "tabs/usage_tab.h"
 #include "widgets/card.h"
 #include "widgets/ranked_list.h"
@@ -46,9 +51,58 @@ quint64 footer_value(RankedList* l) {
     return l && l->footerRow() ? l->footerRow()->value : 0;
 }
 
+qint64 midnight(int y, int m, int d) {
+    std::tm tm{};
+    tm.tm_year = y - 1900;
+    tm.tm_mon = m - 1;
+    tm.tm_mday = d;
+    tm.tm_isdst = -1;
+    return qint64(std::mktime(&tm));
+}
+
+// The period dropdown: rolling windows, then billing cycles, then all time.
+// The graph's combo is the source of truth; this one asks, and reflects.
+void periods(UsageTab& tab) {
+    const QVector<Period> list =
+        fixed_periods(midnight(2026, 7, 31) + 600, midnight(2026, 11, 26) + 3600, 1);
+    QComboBox* combo = tab.periodCombo();
+    int asked = 0;
+    Period wanted;
+    QObject::connect(&tab, &UsageTab::periodChangeRequested, [&](const Period& p) {
+        ++asked;
+        wanted = p;
+    });
+
+    tab.setFixedPeriods(list);
+    CHECK(combo->count() == 17);
+    CHECK(combo->findText(QStringLiteral("October 2026")) >= 0);
+    CHECK(combo->findText(QStringLiteral("All time")) >= 0);
+    CHECK(asked == 0);
+
+    tab.selectPeriod(list[1]);
+    CHECK(combo->currentText() == QLatin1String("October 2026"));
+    CHECK(tab.selectedPeriod() == list[1]);
+    CHECK(asked == 0);
+
+    combo->setCurrentIndex(combo->findText(QStringLiteral("All time")));
+    CHECK(asked == 1 && wanted == list[5]);
+
+    // The header names the period the way a person would say it.
+    tab.setPeriod(Period::rolling(Window::Day));
+    CHECK(tab.period() == QLatin1String("Everything below covers the last 24 hours"));
+    tab.setPeriod(list[0]);
+    CHECK(tab.period() == QLatin1String("Everything below covers this month"));
+    tab.setPeriod(list[1]);
+    CHECK(tab.period() == QLatin1String("Everything below covers October 2026"));
+    tab.setPeriod(list[5]);
+    CHECK(tab.period() == QLatin1String("Everything below covers all time, since 31 Jul 2026"));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    ::setenv("TZ", "UTC", 1);
+    ::tzset();
     QApplication qapp(argc, argv);
     UsageTab tab;
     tab.resize(960, 470);
@@ -166,6 +220,8 @@ int main(int argc, char** argv) {
     CHECK(tab.trafficNote()->text() == QLatin1String("Traffic types could not be read."));
     CHECK(tab.trafficNote()->isVisible());
     CHECK(types && !types->isVisible());
+
+    periods(tab);
 
     if (g_failures) std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     else std::printf("test_usage_tab: all checks passed\n");

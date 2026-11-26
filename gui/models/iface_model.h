@@ -39,11 +39,12 @@ public:
     void setPresent(QSet<QString> names) { present_ = std::move(names); }
     QSet<int> visibleIfindexes() const;                  // checked AND measured rows
 
-    // The byte columns hold a total over one window, not a lifetime figure, and
-    // which window is the graph tab's business - so the model is told, and says
-    // so in the header. Repaints the two byte headers; touches no row.
-    void setWindow(Window w);
-    Window window() const { return window_; }
+    // The byte columns hold a total over one period, not a lifetime figure, and
+    // which period is the graph tab's business - so the model is told, and says
+    // so in the header (period_label). Repaints the two byte headers; touches
+    // no row.
+    void setPeriodLabel(const QString& label);
+    const QString& periodLabel() const { return period_label_; }
 
     int rowCount(const QModelIndex& parent = {}) const override;
     int columnCount(const QModelIndex& parent = {}) const override;
@@ -64,7 +65,7 @@ private:
     bool measured(int row) const { return kind_is_measured(rows_[row].kind); }
 
     QVector<IfaceTotal> rows_;
-    Window window_ = Window::FiveMin;   // GraphTab's own default
+    QString period_label_ = window_label(Window::FiveMin);   // GraphTab's own default
     std::optional<QSet<QString>> present_;
     // Keyed by name, not row or ifindex, so a refresh that reorders or grows the
     // list - or a replug that hands the adapter a new ifindex - keeps every

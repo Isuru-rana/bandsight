@@ -5,6 +5,7 @@
 #include <QWidget>
 
 #include "frame_types.h"
+#include "period.h"
 
 class QComboBox;
 class QLabel;
@@ -84,20 +85,22 @@ public slots:
 
     // Totals mean nothing without the period they cover - the same coupling U1
     // documents for the Interfaces tab, and this screen is entirely totals.
-    void setPeriod(const QString& label);
+    // "the last 24 hours", "this month", "October 2026", "all time, since ...".
+    void setPeriod(const Period& p);
     // A chosen span rather than a named window: "the last 30 days" reads wrongly
     // for one, so it is a separate call rather than a string the setter sniffs.
     void setPeriodRange(qint64 from, qint64 to);
     QString period() const;
 
-    // Reflects the application-wide window without re-emitting: MainWindow owns
+    // Reflects the application-wide period without re-emitting: MainWindow owns
     // the single source of truth (the graph's combo) and pushes it back here.
-    void setWindow(Window w);
-    Window window() const;
-    QComboBox* windowCombo() const { return window_; }
+    void setFixedPeriods(const QVector<Period>& fixed);
+    void selectPeriod(const Period& p);
+    Period selectedPeriod() const;
+    QComboBox* periodCombo() const { return periods_; }
 
 signals:
-    void windowChangeRequested(Window w);
+    void periodChangeRequested(Period p);
 
 public slots:
 
@@ -141,7 +144,8 @@ private:
     QLabel* traffic_note_;
     QLabel* period_;
     QLabel* excluding_;
-    QComboBox* window_;
+    QComboBox* periods_;
+    QVector<Period> fixed_;
 };
 
 }  // namespace bandsight::gui

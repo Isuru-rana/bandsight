@@ -233,17 +233,17 @@ MainWindow::MainWindow(QString socket_path, QString db_path, QWidget* parent)
                 // opened() for why a reset makes that failure mode worse
                 // rather than better.
                 if (--pending_series_ > 0) return;
-                graph_->onSeries(w, std::move(pts));
+                graph_->onSeries(Period::rolling(w), std::move(pts));
             });
     connect(history_, &HistoryStore::ifaceTotals, this,
             [this](const QVector<IfaceTotal>& totals) {
-                ifaces_->model()->setWindow(totals_window_);
+                ifaces_->model()->setPeriodLabel(window_label(totals_window_));
                 ifaces_->model()->setPresent(present_interfaces());
                 ifaces_->setTotals(totals);
                 if (sel_to_ > sel_from_)
                     usage_->setPeriodRange(sel_from_, sel_to_);
                 else
-                    usage_->setPeriod(window_label(totals_window_));
+                    usage_->setPeriod(Period::rolling(totals_window_));
                 // The headline split comes from the INTERFACE totals, not from
                 // summing the applications: bytes the collector could not
                 // attribute to a process are still real traffic, and must not
@@ -305,9 +305,9 @@ MainWindow::MainWindow(QString socket_path, QString db_path, QWidget* parent)
     // The graph's combo is the single source of truth for the window; the Usage
     // screen asks it to change and is told the answer, so the two can never
     // disagree about the period every number on screen is reported over.
-    connect(usage_, &UsageTab::windowChangeRequested, graph_, &GraphTab::setWindow);
-    connect(graph_, &GraphTab::windowChanged, this, [this](Window w) {
-        usage_->setWindow(w);
+    connect(usage_, &UsageTab::periodChangeRequested, graph_, &GraphTab::selectPeriod);
+    connect(graph_, &GraphTab::periodChanged, this, [this](const Period& p) {
+        usage_->selectPeriod(p);
         // A span chosen on the 5-minute view is still inside the 30-day one, so
         // it would survive the switch on range alone and silently filter the new
         // window down to five minutes. Changing the period discards it.
@@ -315,8 +315,8 @@ MainWindow::MainWindow(QString socket_path, QString db_path, QWidget* parent)
         // An exclusion chosen for one period means nothing for another, and a
         // filter the user cannot see is a filter they will misread.
         usage_->clearExcluded();
-        usage_->setPeriod(window_label(w));
-        refreshFromHistory();   // totals are per-window; do not wait for the timer
+        usage_->setPeriod(p);
+        refreshFromHistory();   // totals are per-period; do not wait for the timer
     });
     // The Usage timeline mirrors exactly what the graph plotted, whatever the
     // source. On the 5-minute window that is the live ring and no history query
@@ -458,7 +458,7 @@ void MainWindow::startOpen() {
 
 void MainWindow::refreshFromHistory() {
     if (!db_open_) return;   // see requestSeries
-    const Window w = graph_->window();
+    const Window w = graph_->period().window;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     totals_window_ = w;
     const bool ranged = sel_to_ > sel_from_;
@@ -489,10 +489,11 @@ void MainWindow::refreshFromHistory() {
     // History windows refresh every time. A live window asks only while it is
     // still waiting for its seed: once seeded the ring carries it, and a query
     // every ten seconds would fight the live frames for the same seconds.
-    if (!is_live(w) || graph_->needsSeed()) requestSeries(w, visible_, now);
+    if (!is_live(w) || graph_->needsSeed()) requestSeries(Period::rolling(w), visible_, now);
 }
 
-void MainWindow::requestSeries(Window w, QSet<int> ifindexes, qint64 now) {
+void MainWindow::requestSeries(Period p, QSet<int> ifindexes, qint64 now) {
+    const Window w = p.window;
     // A query issued before opened() does not fail loudly: querySeries answers
     // with a full all-zero series that reads exactly like an idle network, and
     // queryIfaceTotals answers with an empty table. Neither is distinguishable

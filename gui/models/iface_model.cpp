@@ -69,9 +69,9 @@ void IfaceModel::setTotals(const QVector<IfaceTotal>& totals) {
     endResetModel();
 }
 
-void IfaceModel::setWindow(Window w) {
-    if (w == window_) return;   // an unchanged window repaints nothing
-    window_ = w;
+void IfaceModel::setPeriodLabel(const QString& label) {
+    if (label == period_label_) return;   // an unchanged period repaints nothing
+    period_label_ = label;
     emit headerDataChanged(Qt::Horizontal, Rx, Tx);
 }
 
@@ -160,8 +160,8 @@ QVariant IfaceModel::headerData(int section, Qt::Orientation o, int role) const 
         // graph's current window - so "Downloaded" on its own reads 65 MB or
         // 7 GB for the same interface depending on a combo box on another tab.
         // Naming the period is what makes that coupling visible.
-        case Rx:   return tr("Downloaded (%1)").arg(window_label(window_));
-        case Tx:   return tr("Uploaded (%1)").arg(window_label(window_));
+        case Rx:   return tr("Downloaded (%1)").arg(period_label_);
+        case Tx:   return tr("Uploaded (%1)").arg(period_label_);
         default:   return {};
     }
 }

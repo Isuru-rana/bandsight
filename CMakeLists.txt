@@ -165,6 +165,7 @@ if(BANDSIGHT_BUILD_GUI)
       gui/live_ring.cpp
       gui/models/iface_model.cpp
       gui/period.cpp
+      gui/period_combo.cpp
       gui/tabs/graph_tab.cpp
       gui/tabs/iface_tab.cpp
       gui/tabs/usage_tab.cpp
