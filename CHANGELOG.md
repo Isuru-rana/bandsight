@@ -5,8 +5,14 @@ is also the text of its [GitHub release](https://github.com/Isuru-rana/bandsight
 
 ## [Unreleased]
 
+### Added
+- Graph and Usage: past months and All time in the period list
+
 ### Changed
 - Graph: 1 hour to 30 day windows show speed (Mb/s or MB/s), the average per minute or hour, not MB per bucket
+
+### Fixed
+- bandsight-cli hosts and types for a billing cycle or a range older than 2 days counted only the last 2 days
 
 ## [0.6.1] - 2026-11-15
 

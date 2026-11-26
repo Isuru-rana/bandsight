@@ -42,6 +42,7 @@ void register_metatypes() {
         qRegisterMetaType<HelloInfo>();
         qRegisterMetaType<SampleFrame>();
         qRegisterMetaType<Window>();
+        qRegisterMetaType<Period>();
         qRegisterMetaType<QVector<SeriesPoint>>();
         qRegisterMetaType<QVector<IfaceTotal>>();
         qRegisterMetaType<QVector<AppTotal>>();
@@ -190,6 +191,8 @@ MainWindow::MainWindow(QString socket_path, QString db_path, QWidget* parent)
         if (path != db_path_) return;
         db_open_ = true;
         history_failed_ = false;
+        fixed_issued_.clear();   // a reopened database is asked everything again
+        QMetaObject::invokeMethod(history_, [h = history_] { h->queryFirstSample(); });
         // Deliberately does NOT reset pending_series_. Two opens can be in
         // flight at once (two hellos naming different paths), and a reset
         // between the two opened() deliveries zeroes a count that a reply is
@@ -235,15 +238,26 @@ MainWindow::MainWindow(QString socket_path, QString db_path, QWidget* parent)
                 if (--pending_series_ > 0) return;
                 graph_->onSeries(Period::rolling(w), std::move(pts));
             });
+    // A billing cycle's or all time's series: the same count, the same rule
+    // (HistoryStore::queryPeriodSeries also answers on every path).
+    connect(history_, &HistoryStore::periodSeries, this,
+            [this](Period p, QVector<SeriesPoint> pts) {
+                if (--pending_series_ > 0) return;
+                graph_->onSeries(p, std::move(pts));
+            });
+    connect(history_, &HistoryStore::firstSample, this, [this](qint64 ts) {
+        first_ts_ = ts;
+        rebuildPeriods();
+    });
     connect(history_, &HistoryStore::ifaceTotals, this,
             [this](const QVector<IfaceTotal>& totals) {
-                ifaces_->model()->setPeriodLabel(window_label(totals_window_));
+                ifaces_->model()->setPeriodLabel(period_label(totals_period_));
                 ifaces_->model()->setPresent(present_interfaces());
                 ifaces_->setTotals(totals);
                 if (sel_to_ > sel_from_)
                     usage_->setPeriodRange(sel_from_, sel_to_);
                 else
-                    usage_->setPeriod(Period::rolling(totals_window_));
+                    usage_->setPeriod(totals_period_);
                 // The headline split comes from the INTERFACE totals, not from
                 // summing the applications: bytes the collector could not
                 // attribute to a process are still real traffic, and must not
@@ -258,6 +272,10 @@ MainWindow::MainWindow(QString socket_path, QString db_path, QWidget* parent)
             });
 
     connect(history_, &HistoryStore::quota, quota_, &QuotaBar::setQuota);
+    connect(history_, &HistoryStore::quota, this, [this](const QuotaInfo& info) {
+        cycle_day_ = info.cycle_day;
+        rebuildPeriods();   // also how a month rollover reaches the list
+    });
     connect(history_, &HistoryStore::quota, tray_, &TrayIcon::onQuota);
     connect(history_, &HistoryStore::appTotals, this,
             [this](const QVector<AppTotal>& totals, bool ok) {
@@ -458,10 +476,34 @@ void MainWindow::startOpen() {
 
 void MainWindow::refreshFromHistory() {
     if (!db_open_) return;   // see requestSeries
-    const Window w = graph_->period().window;
+    const Period period = graph_->period();
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    totals_window_ = w;
     const bool ranged = sel_to_ > sel_from_;
+    if (first_ts_ == 0)   // an empty database at open: the list waits for data
+        QMetaObject::invokeMethod(history_, [h = history_] { h->queryFirstSample(); });
+
+    if (is_fixed(period)) {
+        // A billing cycle or all time: read across the retention tiers, over
+        // the timeline selection when there is one.
+        const auto [pf, pt] = ranged ? std::pair{sel_from_, sel_to_} : period_span(period, now);
+        const bool still = period.kind == Period::Kind::AllTime || !period.current;
+        const QString issued = QStringLiteral("%1/%2/%3/%4")
+                                   .arg(period_key(period)).arg(period.from).arg(sel_from_).arg(sel_to_);
+        QMetaObject::invokeMethod(history_, [h = history_, now] { h->queryQuota(now); });
+        if (still && issued == fixed_issued_) return;   // nothing new to ask for
+        fixed_issued_ = still ? issued : QString();
+        totals_period_ = period;
+        usage_->beginRefresh();
+        QMetaObject::invokeMethod(history_, [h = history_, pf, pt, now] {
+            h->queryPeriodTotals(pf, pt, now);
+        });
+        requestSeries(period, visible_, now);
+        return;
+    }
+
+    fixed_issued_.clear();
+    const Window w = period.window;
+    totals_period_ = period;
     const int res = window_spec(w).res;
     const qint64 from = sel_from_, to = sel_to_;
     // The headline and the rows come back as separate replies; until all three
@@ -489,11 +531,23 @@ void MainWindow::refreshFromHistory() {
     // History windows refresh every time. A live window asks only while it is
     // still waiting for its seed: once seeded the ring carries it, and a query
     // every ten seconds would fight the live frames for the same seconds.
-    if (!is_live(w) || graph_->needsSeed()) requestSeries(Period::rolling(w), visible_, now);
+    if (!is_live(w) || graph_->needsSeed()) requestSeries(period, visible_, now);
+}
+
+void MainWindow::rebuildPeriods() {
+    const QVector<Period> list =
+        fixed_periods(first_ts_, QDateTime::currentSecsSinceEpoch(), cycle_day_);
+    // Compared whole, not by key: "This month" keeps its key at a rollover
+    // while its span moves.
+    if (list == fixed_) return;
+    fixed_ = list;
+    // Usage first: the graph may fall back to this month and announce it,
+    // and that announcement is reflected into the Usage combo.
+    usage_->setFixedPeriods(fixed_);
+    graph_->setFixedPeriods(fixed_);
 }
 
 void MainWindow::requestSeries(Period p, QSet<int> ifindexes, qint64 now) {
-    const Window w = p.window;
     // A query issued before opened() does not fail loudly: querySeries answers
     // with a full all-zero series that reads exactly like an idle network, and
     // queryIfaceTotals answers with an empty table. Neither is distinguishable
@@ -501,7 +555,13 @@ void MainWindow::requestSeries(Period p, QSet<int> ifindexes, qint64 now) {
     // Nothing is lost by dropping the request: opened() re-issues it.
     if (!db_open_) return;
     ++pending_series_;
-    QMetaObject::invokeMethod(history_, [h = history_, w, ifindexes, now] {
+    if (is_fixed(p)) {
+        QMetaObject::invokeMethod(history_, [h = history_, p, ifindexes, now] {
+            h->queryPeriodSeries(p, ifindexes, now);
+        });
+        return;
+    }
+    QMetaObject::invokeMethod(history_, [h = history_, w = p.window, ifindexes, now] {
         h->querySeries(w, ifindexes, now);
     });
 }

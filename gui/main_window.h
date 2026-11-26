@@ -69,6 +69,10 @@ private:
     void startOpen();                 // idempotent; the only caller of open()
     void refreshFromHistory();        // totals, plus series when not on the ring
     void requestSeries(Period p, QSet<int> ifindexes, qint64 now);
+    // Pushes fixed_periods(first_ts_, now, cycle_day_) to both tabs when it
+    // differs from what they hold: a new first sample, a renewal day changed in
+    // Settings, or a month rolling over while the window is open.
+    void rebuildPeriods();
     void applyVisible(QSet<int> v);
 
     LiveClient* live_;
@@ -98,7 +102,16 @@ private:
     // The window the outstanding totals query was issued for. The reply does not
     // carry it, and the header must name the period the numbers actually cover -
     // not whichever window the combo happens to be on when they land.
-    Window totals_window_ = Window::FiveMin;
+    Period totals_period_ = Period::rolling(Window::FiveMin);
+    // The period list: the oldest sample (0 = none yet) and the cap's renewal
+    // day, and what the tabs were last given.
+    qint64 first_ts_ = 0;
+    int cycle_day_ = 1;
+    QVector<Period> fixed_;
+    // A past cycle or all time does not change between timer ticks, so its
+    // totals and series are asked for once per period and selection. Empty
+    // while a rolling window or this month is on screen.
+    QString fixed_issued_;
     // A sub-range chosen on the timeline. {0,0} means the whole window, which is
     // the only state the rest of the code knows about - a selection changes what
     // the totals cover, never how they are asked for.

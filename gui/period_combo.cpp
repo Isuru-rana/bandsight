@@ -9,6 +9,9 @@ namespace bandsight::gui {
 bool fill_period_combo(QComboBox* box, const QVector<Period>& fixed) {
     const QString keep = box->currentData().toString();
     const QSignalBlocker block(box);
+    // The cycles arrive after the window is first shown; sized on first show
+    // only, the combo kept the rolling windows' width and cut "October 2026".
+    box->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     box->clear();
     for (Window w : all_windows()) {
         const Period p = Period::rolling(w);

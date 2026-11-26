@@ -3,12 +3,14 @@
 // points are minute or hour buckets.
 // Runs on Qt's offscreen platform (set by ctest).
 #include <QApplication>
+#include <QComboBox>
 
 #include <cstdlib>
 #include <ctime>
 
 #include "check.h"
 #include "period.h"
+#include "period_combo.h"
 #include "tabs/graph_tab.h"
 #include "units.h"
 #include "widgets/traffic_chart.h"
@@ -44,8 +46,17 @@ void graph_periods() {
     QObject::connect(&g, &GraphTab::seriesNeeded,
                      [&](const Period& p, const QSet<int>&, qint64) { asked.push_back(p); });
 
+    // Shown before the cycles arrive, as at startup: the dropdown still widens
+    // to fit them, or "October 2026" is cut to "October 202".
+    g.show();
+    QApplication::processEvents();
     g.setFixedPeriods(list);
     CHECK(changed == 0 && g.period() == Period::rolling(Window::FiveMin));   // the default stays
+    QApplication::processEvents();   // the layout settles
+    QComboBox knew_all;   // a dropdown filled before it was ever shown
+    fill_period_combo(&knew_all, list);
+    if (auto* combo = g.findChild<QComboBox*>())
+        CHECK(combo->width() >= knew_all.sizeHint().width());
 
     g.selectPeriod(list[1]);
     CHECK(changed == 1 && g.period() == list[1]);
