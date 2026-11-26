@@ -437,6 +437,29 @@ std::optional<std::int64_t> HistoryDb::first_sample_ts() {
     return std::nullopt;
 }
 
+std::vector<SeriesPoint> HistoryDb::series_stitched(int res, std::int64_t start, std::int64_t to,
+                                                    const std::vector<int>& ifaces, bool* ok) {
+    bool good = true;
+    std::int64_t cur = tier_end(Table::Iface, res, start, to);
+    std::vector<SeriesPoint> out = series(res, start, cur, ifaces, &good);
+    for (const int r : {3600, 60}) {   // coarsest first, each from where the last ends
+        if (r >= res) continue;
+        const std::int64_t end = tier_end(Table::Iface, r, cur, to);
+        if (end <= cur) continue;
+        bool part = true;
+        for (const SeriesPoint& p : series(r, cur, end, ifaces, &part)) {
+            const std::int64_t b = bandsight::bucket_start(p.ts, res);
+            if (out.empty() || out.back().ts != b) out.push_back({b, 0, 0});
+            out.back().rx += p.rx;
+            out.back().tx += p.tx;
+        }
+        good = good && part;
+        cur = end;
+    }
+    if (ok) *ok = good;
+    return out;
+}
+
 std::vector<HistoryDb::TierSpan> HistoryDb::tier_spans(Table t, std::int64_t from,
                                                        std::int64_t to, std::int64_t now) {
     const int res = tier_for(t, from, now);

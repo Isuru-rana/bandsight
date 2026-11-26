@@ -51,12 +51,13 @@ void TrafficChart::setSeries(const QVector<SeriesPoint>& points, Window window) 
 }
 
 void TrafficChart::setSeriesSpan(const QVector<SeriesPoint>& points, int res, qint64 t0,
-                                 qint64 t1) {
+                                 qint64 t1, qint64 data_end) {
     points_ = points;
     span_ = true;
     span_res_ = res;
     span_t0_ = t0;
     span_t1_ = t1;
+    span_data_end_ = data_end;
     update();
 }
 
@@ -84,16 +85,21 @@ QRectF TrafficChart::plotRect() const {
     return QRectF(0, kTopPad, width(), height() - kTopPad - kLabelH);
 }
 
-double TrafficChart::perSecond(quint64 bytes) const {
+double TrafficChart::perSecond(quint64 bytes, qint64 ts) const {
     // A point is the bytes its bucket moved; over the bucket's length that is
-    // its average speed. One-second buckets come out unchanged.
-    return double(bytes) / double(std::max(1, resolution()));
+    // its average speed. One-second buckets come out unchanged. The last
+    // bucket of a span that ends now has only been running since its start.
+    qint64 len = std::max(1, resolution());
+    if (span_ && span_data_end_ > ts && !points_.isEmpty() && ts == points_.back().ts)
+        len = std::min(len, span_data_end_ - ts);
+    return double(bytes) / double(len);
 }
 
 double TrafficChart::peakRate() const {
-    quint64 peak = 0;
-    for (const SeriesPoint& s : points_) peak = std::max({peak, s.rx, s.tx});
-    return perSecond(peak);
+    double peak = 0;
+    for (const SeriesPoint& s : points_)
+        peak = std::max({peak, perSecond(s.rx, s.ts), perSecond(s.tx, s.ts)});
+    return peak;
 }
 
 double TrafficChart::yMax() const {
@@ -184,7 +190,7 @@ void TrafficChart::paintEvent(QPaintEvent*) {
         QVector<QPointF> raw;
         raw.reserve(points_.size());
         for (const SeriesPoint& s : points_)
-            raw.append(QPointF(double(s.ts), perSecond(rx ? s.rx : s.tx)));
+            raw.append(QPointF(double(s.ts), perSecond(rx ? s.rx : s.tx, s.ts)));
         return monotone_smooth(raw, per_segment);
     };
     auto area = [&](const QVector<QPointF>& c) {

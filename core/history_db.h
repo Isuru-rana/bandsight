@@ -190,6 +190,15 @@ public:
     HostPairs host_pairs_stitched(std::int64_t from, std::int64_t to, std::int64_t now);
     TypeTotals type_totals_stitched(std::int64_t from, std::int64_t to, std::int64_t now);
 
+    // The graph of a stitched period: one point per res bucket from `start`,
+    // zero-filled, up to where the res tier's rows end; then what the finer
+    // tiers hold after that, up to `to`, folded into res buckets - so the
+    // points sum to the same bytes as iface_totals_stitched, and the last
+    // bucket may be partial (the current hour or today). ok=false when a
+    // read failed.
+    std::vector<SeriesPoint> series_stitched(int res, std::int64_t start, std::int64_t to,
+                                             const std::vector<int>& ifaces, bool* ok = nullptr);
+
     // Where table t's rows at tier res in [from, to] end: the bucket after the
     // newest one, or `from` when there are none.
     std::int64_t tier_end(Table t, int res, std::int64_t from, std::int64_t to);

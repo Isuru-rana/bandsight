@@ -54,9 +54,9 @@ public slots:
     // same four signals as the window queries.
     void queryPeriodTotals(qint64 from, qint64 to, qint64 now);
     // Its graph: one point per period_graph_res(p) bucket from the period's
-    // start to where that tier's newest row ends - never a zero-filled tail
-    // the rollup has not reached. Emits periodSeries exactly once, failures
-    // included: MainWindow counts the replies.
+    // start to where the newest row of any tier ends (core series_stitched) -
+    // never a zero-filled tail the rollup has not reached. Emits periodSeries
+    // exactly once, failures included: MainWindow counts the replies.
     void queryPeriodSeries(Period p, QSet<int> ifindexes, qint64 now);
     // The oldest stored sample, where the period list starts. Emits
     // firstSample(0) when there is none or the read failed.

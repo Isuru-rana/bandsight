@@ -174,12 +174,13 @@ void HistoryStore::queryPeriodTotals(qint64 from, qint64 to, qint64 now) {
 void HistoryStore::queryPeriodSeries(Period p, QSet<int> ifindexes, qint64 now) {
     const int res = period_graph_res(p, now);
     const qint64 start = bandsight::bucket_start(p.from, res);
-    // The coarse tiers only hold closed buckets and lag; ending where the data
-    // ends keeps the rollup's lag from being drawn as an idle network.
-    const qint64 end = db_.tier_end(core::Table::Iface, res, start, period_span(p, now).second);
+    // The coarse tiers only hold closed buckets and lag. Stitched, the rows
+    // they have not reached come from the finer tiers, so the curve and the
+    // card below it cover the same bytes as the headline and the quota bar;
+    // and it still ends where the data ends, never at a zero-filled tail.
     const std::vector<int> ids(ifindexes.begin(), ifindexes.end());
     bool ok = true;
-    const auto points = db_.series(res, start, end, ids, &ok);
+    const auto points = db_.series_stitched(res, start, period_span(p, now).second, ids, &ok);
     if (!ok) warn("period series query failed, emitting an all-zero series:", db_);
     QVector<SeriesPoint> out;
     out.reserve(qsizetype(points.size()));

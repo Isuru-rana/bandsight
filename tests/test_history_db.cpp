@@ -290,6 +290,25 @@ void stitched(const std::string& dir) {
     CHECK(type_sum(p.type_totals_stitched(all_from, now, later)) == full);
     CHECK(type_sum(l.type_totals_stitched(all_from, now, later)) == full);
 
+    // The graph's points hold the same bytes as the headline: what the chart's
+    // own tier has not rolled up yet (today, on a daily chart) comes from the
+    // finer tiers, folded into its buckets - and the last bucket is today's.
+    for (core::HistoryDb* db : {&p, &l}) {
+        bool ok = false;
+        const auto pts = db->series_stitched(86400, all_from, now, {2, 3}, &ok);
+        std::uint64_t sum = 0;
+        for (const auto& x : pts) sum += x.rx + x.tx;
+        CHECK(ok);
+        CHECK(sum == measured(p.iface_totals_stitched(all_from, now, now)));
+        CHECK(!pts.empty() && pts.back().ts == bandsight::bucket_start(now, 86400));
+    }
+    {
+        bool ok = false;
+        std::uint64_t sum = 0;
+        for (const auto& x : p.series_stitched(3600, cycle.start, now, {2, 3}, &ok)) sum += x.rx + x.tx;
+        CHECK(ok && sum == p.quota(now).used);
+    }
+
     // Where each tier's data ends: the day after its newest closed day, or the
     // start when it has none.
     CHECK(p.tier_end(Table::Iface, 86400, all_from, now) == bandsight::bucket_start(now, 86400));

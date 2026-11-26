@@ -126,7 +126,7 @@ void GraphTab::redraw(const QVector<SeriesPoint>& pts) {
         // now.
         const qint64 now = QDateTime::currentSecsSinceEpoch();
         chart_->setSeriesSpan(pts, period_graph_res(p, now), p.from,
-                              p.kind == Period::Kind::Cycle ? p.to : now);
+                              p.kind == Period::Kind::Cycle ? p.to : now, now);
     } else {
         chart_->setSeries(pts, p.window);
     }

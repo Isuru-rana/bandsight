@@ -133,6 +133,12 @@ int main(int argc, char** argv) {
     CHECK(chart.referenceValue() == 10'000'000);
     CHECK(chart.timeFormat() == QLatin1String("MMM yyyy"));
 
+    // The last bucket of a span that ends now is partial: 360 MB in the six
+    // minutes of this hour so far is 1 MB/s, not 360 MB over a whole hour.
+    chart.setSeriesSpan({SeriesPoint{1000, 360'000'000, 0}, SeriesPoint{4600, 360'000'000, 0}}, 3600,
+                        1000, 1000 + 31 * 86400, 4600 + 360);
+    CHECK(chart.referenceValue() == 1'000'000);
+
     // Back to a rolling window: the axis ends at the newest point again.
     chart.setSeries(two(1, 5'000'000), Window::FiveMin);
     CHECK(chart.resolution() == 1);

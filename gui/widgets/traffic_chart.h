@@ -33,8 +33,12 @@ public:
 
     // A fixed span - a billing cycle, all time - rather than a window that
     // scrolls: the axis is pinned to [t0, t1] and points are bytes per
-    // `res`-second bucket. setSeries() returns the chart to a rolling window.
-    void setSeriesSpan(const QVector<SeriesPoint>& points, int res, qint64 t0, qint64 t1);
+    // `res`-second bucket. data_end (when non-zero) is where the data stops:
+    // a last bucket it cuts short (the current hour, today) is averaged over
+    // its elapsed seconds, not over a whole bucket. setSeries() returns the
+    // chart to a rolling window.
+    void setSeriesSpan(const QVector<SeriesPoint>& points, int res, qint64 t0, qint64 t1,
+                       qint64 data_end = 0);
 
     // Seconds per point: the window's resolution, or the span's.
     int resolution() const;
@@ -68,7 +72,7 @@ protected:
     void paintEvent(QPaintEvent*) override;
 
 private:
-    double perSecond(quint64 bytes) const;   // a point's bytes as its bucket's average speed
+    double perSecond(quint64 bytes, qint64 ts) const;   // a point's bytes as its bucket's average speed
     double peakRate() const;                 // the largest point, as a speed
 
     QVector<SeriesPoint> points_;
@@ -77,6 +81,7 @@ private:
     int span_res_ = 1;
     qint64 span_t0_ = 0;
     qint64 span_t1_ = 0;
+    qint64 span_data_end_ = 0;
 };
 
 // A "nice" value at or below `v` - 1, 2 or 5 times a power of ten - for the
