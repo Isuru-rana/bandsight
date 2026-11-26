@@ -3,7 +3,7 @@
 What each release added, changed, fixed and removed. The section for a version
 is also the text of its [GitHub release](https://github.com/Isuru-rana/bandsight/releases).
 
-## [Unreleased]
+## [0.7.0] - 2026-11-26
 
 ### Added
 - Graph and Usage: past months and All time in the period list
@@ -13,6 +13,7 @@ is also the text of its [GitHub release](https://github.com/Isuru-rana/bandsight
 
 ### Fixed
 - bandsight-cli hosts and types for a billing cycle or a range older than 2 days counted only the last 2 days
+- Usage timeline labelled the 30 minute window with dates and the 7 day window with times
 
 ## [0.6.1] - 2026-11-15
 
