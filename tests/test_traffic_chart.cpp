@@ -51,6 +51,25 @@ int main(int argc, char** argv) {
     // them, and they must stay bytes moved, not speeds.
     CHECK(chart.points().front().rx == 600'000'000);
 
+    // A fixed span (a billing cycle, all time): the axis is pinned to it, the
+    // bucket length comes with the points, and long spans label months.
+    chart.setSeriesSpan(two(3600, 3'600'000'000ULL), 3600, 1000, 1000 + 31 * 86400);
+    CHECK(chart.resolution() == 3600);
+    CHECK(chart.referenceLabel() == QLatin1String("8.0 Mb/s"));
+    CHECK(chart.axisRange() == qMakePair(qint64(1000), qint64(1000 + 31 * 86400)));
+    CHECK(chart.timeFormat() == QLatin1String("d MMM"));
+    chart.setSeriesSpan(two(86400, 864'000'000'000ULL), 86400, 1000, 1000 + 500LL * 86400);
+    CHECK(chart.referenceValue() == 10'000'000);
+    CHECK(chart.timeFormat() == QLatin1String("MMM yyyy"));
+
+    // Back to a rolling window: the axis ends at the newest point again.
+    chart.setSeries(two(1, 5'000'000), Window::FiveMin);
+    CHECK(chart.resolution() == 1);
+    CHECK(chart.axisRange() == qMakePair(qint64(1001 - 300), qint64(1001)));
+    CHECK(chart.timeFormat() == QLatin1String("HH:mm:ss"));
+    chart.setSeries({}, Window::Day);
+    CHECK(chart.axisRange() == qMakePair(qint64(0), qint64(0)));
+
     if (g_failures) std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     else std::printf("test_traffic_chart: all checks passed\n");
     return g_failures ? 1 : 0;

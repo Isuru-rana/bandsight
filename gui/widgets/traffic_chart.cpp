@@ -46,7 +46,38 @@ TrafficChart::TrafficChart(QWidget* parent) : QWidget(parent) {
 void TrafficChart::setSeries(const QVector<SeriesPoint>& points, Window window) {
     points_ = points;
     window_ = window;
+    span_ = false;
     update();
+}
+
+void TrafficChart::setSeriesSpan(const QVector<SeriesPoint>& points, int res, qint64 t0,
+                                 qint64 t1) {
+    points_ = points;
+    span_ = true;
+    span_res_ = res;
+    span_t0_ = t0;
+    span_t1_ = t1;
+    update();
+}
+
+int TrafficChart::resolution() const {
+    return span_ ? span_res_ : window_spec(window_).res;
+}
+
+QPair<qint64, qint64> TrafficChart::axisRange() const {
+    if (span_) return {span_t0_, span_t1_};
+    if (points_.isEmpty()) return {0, 0};
+    const qint64 t1 = points_.back().ts;
+    return {t1 - window_spec(window_).range_s, t1};
+}
+
+QString TrafficChart::timeFormat() const {
+    const auto [t0, t1] = axisRange();
+    const qint64 range = t1 - t0;
+    if (range <= 1800) return QStringLiteral("HH:mm:ss");
+    if (range <= 86400) return QStringLiteral("HH:mm");
+    if (range <= 400LL * 86400) return QStringLiteral("d MMM");
+    return QStringLiteral("MMM yyyy");
 }
 
 QRectF TrafficChart::plotRect() const {
@@ -56,7 +87,7 @@ QRectF TrafficChart::plotRect() const {
 double TrafficChart::perSecond(quint64 bytes) const {
     // A point is the bytes its bucket moved; over the bucket's length that is
     // its average speed. One-second buckets come out unchanged.
-    return double(bytes) / double(std::max(1, window_spec(window_).res));
+    return double(bytes) / double(std::max(1, resolution()));
 }
 
 double TrafficChart::peakRate() const {
@@ -131,10 +162,9 @@ void TrafficChart::paintEvent(QPaintEvent*) {
     // width and squeezed them as more arrived - a five-minute view whose scale
     // changed every second. Pinned to the window's length and ending at the
     // newest point, the data enters from the right and scrolls, and any part of
-    // the window with no data yet is honestly empty.
-    const qint64 range = window_spec(window_).range_s;
-    const qint64 t1 = points_.back().ts;
-    const qint64 t0 = t1 - range;
+    // the window with no data yet is honestly empty. A fixed span (a billing
+    // cycle) is pinned the same way, to the whole span.
+    const auto [t0, t1] = axisRange();
     auto x_of = [&](double ts) {
         return plot.left() + (ts - double(t0)) / double(t1 - t0) * plot.width();
     };
@@ -147,7 +177,7 @@ void TrafficChart::paintEvent(QPaintEvent*) {
     // Spacing from the window's own point budget, not from how many points have
     // arrived: a half-filled window must not be smoothed as if it were dense.
     const double px_per_point =
-        plot.width() / std::max(1.0, double(range) / double(window_spec(window_).res));
+        plot.width() / std::max(1.0, double(t1 - t0) / double(std::max(1, resolution())));
     const int per_segment = std::clamp(int(px_per_point / 3.0), 0, 8);
 
     auto curve = [&](bool rx) {
@@ -213,9 +243,7 @@ void TrafficChart::paintEvent(QPaintEvent*) {
 
     // Time labels at the band edges.
     p.setPen(t.ink_muted);
-    const QString fmt = range <= 1800    ? QStringLiteral("HH:mm:ss")
-                        : range <= 86400 ? QStringLiteral("HH:mm")
-                                         : QStringLiteral("d MMM");
+    const QString fmt = timeFormat();
     for (int i = 0; i <= bands; ++i) {
         const double x = plot.left() + i * band_w;
         const qint64 ts = t0 + qint64(double(t1 - t0) * i / bands);

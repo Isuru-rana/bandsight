@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <QPair>
 #include <QVector>
 #include <QWidget>
 
@@ -30,6 +31,20 @@ public:
     // shorter than a bucket are flattened; the daemon keeps no per-bucket peak.
     void setSeries(const QVector<SeriesPoint>& points, Window window);
 
+    // A fixed span - a billing cycle, all time - rather than a window that
+    // scrolls: the axis is pinned to [t0, t1] and points are bytes per
+    // `res`-second bucket. setSeries() returns the chart to a rolling window.
+    void setSeriesSpan(const QVector<SeriesPoint>& points, int res, qint64 t0, qint64 t1);
+
+    // Seconds per point: the window's resolution, or the span's.
+    int resolution() const;
+    // The time axis: a window's length ending at the newest point ((0, 0) with
+    // no points), or the span as given.
+    QPair<qint64, qint64> axisRange() const;
+    // The time labels' format, by the axis length: seconds up to 30 minutes,
+    // minutes up to a day, days up to 400 days, then months.
+    QString timeFormat() const;
+
     // What is being drawn, before smoothing. For tests: painting is checked
     // separately, by pixel.
     const QVector<SeriesPoint>& points() const { return points_; }
@@ -58,6 +73,10 @@ private:
 
     QVector<SeriesPoint> points_;
     Window window_ = Window::FiveMin;
+    bool span_ = false;   // setSeriesSpan: the fields below hold the axis
+    int span_res_ = 1;
+    qint64 span_t0_ = 0;
+    qint64 span_t1_ = 0;
 };
 
 // A "nice" value at or below `v` - 1, 2 or 5 times a power of ten - for the
