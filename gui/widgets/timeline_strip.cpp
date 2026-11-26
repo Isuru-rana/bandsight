@@ -39,6 +39,13 @@ void TimelineStrip::clearSelection() {
     if (had) emit selectionCleared();
 }
 
+QString TimelineStrip::labelFormat() const {
+    const qint64 span = points_.isEmpty() ? 0 : points_.back().ts - points_.front().ts;
+    if (span <= 2 * 86400) return QStringLiteral("HH:mm");
+    if (span <= 400LL * 86400) return QStringLiteral("d MMM");
+    return QStringLiteral("MMM yyyy");
+}
+
 qint64 TimelineStrip::timestampAt(int x) const {
     if (points_.isEmpty() || width() <= 0) return 0;
     const int i = qBound(0, int(double(x) / double(width()) * points_.size()),
@@ -155,8 +162,7 @@ void TimelineStrip::paintEvent(QPaintEvent*) {
     for (int i = 0; i <= ticks; ++i) {
         const int idx = qMin(int(points_.size()) - 1, i * (int(points_.size()) - 1) / ticks);
         const QDateTime dt = QDateTime::fromSecsSinceEpoch(points_[idx].ts);
-        const QString label = dt.toString(points_.size() > 400 ? QStringLiteral("d MMM")
-                                                              : QStringLiteral("HH:mm"));
+        const QString label = dt.toString(labelFormat());
         const int x = int(idx * px);
         const int w = fontMetrics().horizontalAdvance(label) + 8;
         p.drawText(QRect(qBound(0, x - w / 2, width() - w), plot.bottom() + 2, w, label_h),

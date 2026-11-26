@@ -17,6 +17,11 @@ public:
 
     void setSeries(const QVector<SeriesPoint>& points);
     int pointCount() const { return int(points_.size()); }
+    // The time labels' format, by the span the points cover: times up to two
+    // days, then days up to 400 days, then months. By span, not by point
+    // count: a month of hourly points and all time in daily points both need
+    // dates, and 30 minutes of seconds needs times.
+    QString labelFormat() const;
 
     // The selected span, or {0,0} when the whole period is shown.
     qint64 selectionFrom() const { return sel_from_; }

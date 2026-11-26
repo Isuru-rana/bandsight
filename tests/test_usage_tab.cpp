@@ -15,6 +15,7 @@
 #include "tabs/usage_tab.h"
 #include "widgets/card.h"
 #include "widgets/ranked_list.h"
+#include "widgets/timeline_strip.h"
 
 using namespace bandsight::gui;
 
@@ -86,6 +87,21 @@ void periods(UsageTab& tab) {
 
     combo->setCurrentIndex(combo->findText(QStringLiteral("All time")));
     CHECK(asked == 1 && wanted == list[5]);
+
+    // The timeline's labels follow its time span, not its point count: 118
+    // daily points all read "00:00" as times, and 1800 seconds read as dates.
+    auto pts = [](qint64 step, int n) {
+        QVector<SeriesPoint> v;
+        for (int i = 0; i < n; ++i) v.push_back({midnight(2026, 7, 31) + i * step, 1, 1});
+        return v;
+    };
+    tab.timeline()->setSeries(pts(86400, 118));
+    CHECK(tab.timeline()->labelFormat() == QLatin1String("d MMM"));
+    tab.timeline()->setSeries(pts(1, 1800));
+    CHECK(tab.timeline()->labelFormat() == QLatin1String("HH:mm"));
+    tab.timeline()->setSeries(pts(86400, 500));
+    CHECK(tab.timeline()->labelFormat() == QLatin1String("MMM yyyy"));
+    tab.timeline()->setSeries({});
 
     // The header names the period the way a person would say it.
     tab.setPeriod(Period::rolling(Window::Day));
