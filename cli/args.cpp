@@ -10,6 +10,7 @@
 
 #include "build_info.h"
 #include "core/cycle.h"
+#include "core/tiers.h"
 #include "top_input.h"
 
 namespace bandsight::cli {
@@ -37,12 +38,7 @@ const NamedPeriod* find_period(const std::string& name) {
 }
 
 int range_res(std::int64_t from, std::int64_t now) {
-    // Each tier's retention less a margin, so a row about to be pruned is not
-    // what a range starts on.
-    if (from >= now - 3600 + 60) return 1;
-    if (from >= now - 30 * 86400 + 3600) return 60;
-    if (from >= now - 365 * 86400 + 86400) return 3600;
-    return 86400;
+    return core::tier_for(core::Table::Iface, from, now);
 }
 
 namespace {

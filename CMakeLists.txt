@@ -37,6 +37,7 @@ add_library(bandsight_common STATIC
     core/host_zone.cpp
     core/app_labels.cpp
     core/history_db.cpp
+    core/tiers.cpp
     core/frames.cpp
     daemon/time_buckets.cpp
     daemon/json_value.cpp

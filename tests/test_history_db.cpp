@@ -15,6 +15,7 @@
 #include "check.h"
 #include "core/frames.h"
 #include "core/history_db.h"
+#include "core/tiers.h"
 #include "fixture_db.h"
 #include "json_frame.h"
 
@@ -179,6 +180,27 @@ void frames() {
     CHECK(!core::extract_frames(huge, out));
 }
 
+// The finest tier whose retention still holds a period's start, per table,
+// each edge less a margin (core/tiers.h mirrors daemon enforce_retention).
+void tiers() {
+    using core::Table;
+    using core::tier_for;
+    using fixture::kDay;
+    using fixture::kHour;
+    const std::int64_t now = kFixtureNow;
+    CHECK(tier_for(Table::Iface, now - 600, now) == 1);
+    CHECK(tier_for(Table::Iface, now - 3600, now) == 60);
+    CHECK(tier_for(Table::App, now - 29 * kDay, now) == 60);
+    CHECK(tier_for(Table::Iface, now - 30 * kDay, now) == 3600);
+    CHECK(tier_for(Table::Iface, now - 364 * kDay, now) == 3600);
+    CHECK(tier_for(Table::Iface, now - 364 * kDay - 1, now) == 86400);
+    CHECK(tier_for(Table::Host, now - 600, now) == 60);            // no per-second host rows
+    CHECK(tier_for(Table::Host, now - 47 * kHour, now) == 60);
+    CHECK(tier_for(Table::Host, now - 47 * kHour - 1, now) == 3600);
+    CHECK(tier_for(Table::Type, now - 89 * kDay, now) == 3600);
+    CHECK(tier_for(Table::Type, now - 89 * kDay - 1, now) == 86400);
+}
+
 void parsing() {
     CHECK(core::parse_u64("100000000000") == 100'000'000'000ull);
     CHECK(core::parse_u64(" 7 ") == 7u);
@@ -203,6 +225,7 @@ int main() {
     open_failures(dir);
     frames();
     parsing();
+    tiers();
 
     std::filesystem::remove_all(dir);
     return g_failures == 0 ? 0 : 1;

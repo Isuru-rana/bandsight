@@ -30,9 +30,8 @@ struct Period {
     std::int64_t to = 0;
 };
 
-// The tier an explicit range reads: per-second rows are kept for an hour,
-// minutes for 30 days, hours for a year, days after that (the daemon's
-// retention). A range is read at the finest tier still holding its start.
+// The tier an explicit range reads: the finest interface tier still holding its
+// start (core/tiers.h, which mirrors the daemon's retention).
 int range_res(std::int64_t from, std::int64_t now);
 
 // "2026-11-05", "2026-11-05T14:30", "2026-11-05 14:30:15": local time. A
