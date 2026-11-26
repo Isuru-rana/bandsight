@@ -51,6 +51,13 @@ int period_graph_res(const Period& p, qint64 now);
 // cycle and all time, to the cycle's last second for a past one.
 std::pair<qint64, qint64> period_span(const Period& p, qint64 now);
 
+// A timeline selection inside a fixed period, as the stitched reads take it.
+// The timeline names its last bucket by that bucket's start, and the stitched
+// reads go finer than the chart, so the span runs to the end of that bucket -
+// never past the period's own end.
+std::pair<qint64, qint64> selection_span(const Period& p, qint64 sel_from, qint64 sel_to,
+                                         qint64 now);
+
 }  // namespace bandsight::gui
 
 Q_DECLARE_METATYPE(bandsight::gui::Period)

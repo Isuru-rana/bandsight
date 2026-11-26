@@ -4,6 +4,8 @@
 #include <QCoreApplication>
 #include <QDateTime>
 
+#include <algorithm>
+
 #include "core/cycle.h"
 #include "core/tiers.h"
 #include "time_buckets.h"
@@ -91,6 +93,12 @@ std::pair<qint64, qint64> period_span(const Period& p, qint64 now) {
         case Period::Kind::Cycle: break;
     }
     return {p.from, p.current ? now : p.to - 1};
+}
+
+std::pair<qint64, qint64> selection_span(const Period& p, qint64 sel_from, qint64 sel_to,
+                                         qint64 now) {
+    const qint64 end = bandsight::bucket_next(sel_to, period_graph_res(p, now)) - 1;
+    return {sel_from, std::min(end, period_span(p, now).second)};
 }
 
 }  // namespace bandsight::gui

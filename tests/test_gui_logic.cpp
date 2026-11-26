@@ -140,6 +140,17 @@ void periods() {
         CHECK(!is_live(list[1]) && is_fixed(list[1]) && !is_fixed(Period::rolling(Window::Day)));
     }
 
+    // A timeline selection names its last bucket by that bucket's start; the
+    // stitched reads go finer than the chart, so the span must run to the
+    // bucket's end, and never past now.
+    if (list.size() == 6) {
+        const auto all = selection_span(list[5], midnight(2026, 9, 1), midnight(2026, 9, 3), now);
+        CHECK(all == std::make_pair(midnight(2026, 9, 1), midnight(2026, 9, 4) - 1));
+        const qint64 h = midnight(2026, 11, 20) + 5 * 3600;
+        CHECK(selection_span(list[0], h - 7200, h, now).second == h + 3599);
+        CHECK(selection_span(list[0], now - 7200, bucket_start(now, 3600), now).second == now);
+    }
+
     // A cycle that renews on the 5th spans two months.
     const QVector<Period> fifth = fixed_periods(first, now, 5);
     CHECK(fifth.size() > 1 && period_label(fifth[1]) == QString::fromUtf8("5 Oct \u2013 4 Nov 2026"));

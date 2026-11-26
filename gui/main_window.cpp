@@ -485,7 +485,8 @@ void MainWindow::refreshFromHistory() {
     if (is_fixed(period)) {
         // A billing cycle or all time: read across the retention tiers, over
         // the timeline selection when there is one.
-        const auto [pf, pt] = ranged ? std::pair{sel_from_, sel_to_} : period_span(period, now);
+        const auto [pf, pt] = ranged ? selection_span(period, sel_from_, sel_to_, now)
+                                     : period_span(period, now);
         const bool still = period.kind == Period::Kind::AllTime || !period.current;
         const QString issued = QStringLiteral("%1/%2/%3/%4")
                                    .arg(period_key(period)).arg(period.from).arg(sel_from_).arg(sel_to_);
