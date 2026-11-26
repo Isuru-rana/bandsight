@@ -91,7 +91,11 @@ HistoryView load_history(core::HistoryDb& db, std::size_t period, std::int64_t n
     const core::Span span = bucket_span(*p, now);
     bool headline = false;
     std::uint64_t head_down = 0, head_up = 0;
-    if (const auto ifs = db.iface_totals(span.from, span.to, p->res)) {
+    // A cycle or a range reads across the retention tiers, as bandsight-cli
+    // apps does.
+    const bool window = p->kind == Period::Kind::Window;
+    if (const auto ifs = window ? db.iface_totals(span.from, span.to, p->res)
+                                : db.iface_totals_stitched(p->from, p->to, now)) {
         headline = true;
         for (const auto& i : *ifs)
             if (measured_kind(i.kind)) {
@@ -104,7 +108,8 @@ HistoryView load_history(core::HistoryDb& db, std::size_t period, std::int64_t n
     {
         Panel& panel = h.panels[std::size_t(PanelId::Apps)];
         panel.empty_text = "No application traffic in this period.";
-        const auto apps = db.app_totals(span.from, span.to, p->res);
+        const auto apps = window ? db.app_totals(span.from, span.to, p->res)
+                                 : db.app_totals_stitched(p->from, p->to, now);
         if (!apps) {
             panel.empty_text = failed("application totals", db);
         } else {
@@ -128,7 +133,7 @@ HistoryView load_history(core::HistoryDb& db, std::size_t period, std::int64_t n
         panel.empty_text = "No host traffic in this period.";
         const core::HostPairs r = p->kind == Period::Kind::Window
                                       ? db.host_pairs_window(p->res, p->range_s, now)
-                                      : db.host_pairs_range(p->from, p->to, p->res, now);
+                                      : db.host_pairs_stitched(p->from, p->to, now);
         if (!r.ok) {
             panel.empty_text = failed("host totals", db);
         } else if (!r.collected) {
@@ -162,7 +167,7 @@ HistoryView load_history(core::HistoryDb& db, std::size_t period, std::int64_t n
         panel.empty_text = "No traffic in this period.";
         const core::TypeTotals r = p->kind == Period::Kind::Window
                                        ? db.type_totals_window(p->res, p->range_s, now)
-                                       : db.type_totals_range(p->from, p->to, p->res, now);
+                                       : db.type_totals_stitched(p->from, p->to, now);
         if (!r.ok) {
             panel.empty_text = failed("traffic types", db);
         } else if (!r.collected) {

@@ -817,6 +817,35 @@ void top_checks(const std::string& db) {
 
 }  // namespace
 
+// A billing cycle on a database the daemon has pruned: host and type minute
+// rows are kept 2 days, so a cycle older than that must come from the hourly
+// rows too. Git's host, 3 days ago, is only there.
+std::uint64_t types_bytes(const std::optional<JsonValue>& v) {
+    std::uint64_t sum = 0;
+    if (v)
+        for (const auto& t : v->get("types")->arr) sum += std::uint64_t(num(t.get("total_bytes")));
+    return sum;
+}
+
+void pruned_cycle(const std::string& db) {
+    const std::string pruned = g_tmp + "/pruned.db";
+    std::filesystem::copy_file(db, pruned);
+    {
+        Store s(pruned);
+        enforce_retention(s.handle(), kFixtureNow);
+    }
+    const auto h = json_of(run({"hosts", "--json", "--db", pruned, "--period", "cycle", "--limit", "0"}));
+    bool github = false;
+    if (h)
+        for (const auto& x : h->get("hosts")->arr)
+            if (str(x.get("hostname")) == "github.com") github = true;
+    CHECK(github);
+
+    const std::uint64_t full = types_bytes(json_of(run({"types", "--json", "--db", db, "--period", "cycle"})));
+    CHECK(full > 0);
+    CHECK(types_bytes(json_of(run({"types", "--json", "--db", pruned, "--period", "cycle"}))) == full);
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) {
         std::fprintf(stderr, "usage: %s <bandsight-cli> <golden file>\n", argv[0]);
@@ -899,6 +928,7 @@ int main(int argc, char** argv) {
     json_checks(db);
     terminal_checks(db);
     top_checks(db);
+    pruned_cycle(db);
 
     // Help and version: complete, exit 0.
     golden("help", {"--help"}, 0);

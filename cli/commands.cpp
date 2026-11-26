@@ -171,8 +171,12 @@ Window bucket_window(const Period& p, std::int64_t now) {
     return {bandsight::bucket_start(p.from, p.res), p.to};
 }
 
+// A named window reads one tier, as the GUI does; a cycle or a range reads
+// across the retention tiers (HistoryDb::*_stitched), since its start may be
+// older than the finer tiers keep.
 std::optional<std::vector<core::IfaceTotal>> iface_totals(core::HistoryDb& db, const Period& p,
                                                           std::int64_t now) {
+    if (p.kind != Period::Kind::Window) return db.iface_totals_stitched(p.from, p.to, now);
     const Window w = bucket_window(p, now);
     return db.iface_totals(w.from, w.to, p.res);
 }
@@ -235,7 +239,9 @@ int cmd_apps(const Ctx& c) {
     if (!p) return kExitUsage;
 
     const Window w = bucket_window(*p, c.env.now);
-    const auto apps = d.db.app_totals(w.from, w.to, p->res);
+    const auto apps = p->kind == Period::Kind::Window
+                          ? d.db.app_totals(w.from, w.to, p->res)
+                          : d.db.app_totals_stitched(p->from, p->to, c.env.now);
     if (!apps) {
         err("Cannot read application totals from " + d.path + ": " + d.db.last_query_error());
         return kExitRuntime;
@@ -356,7 +362,7 @@ int cmd_hosts(const Ctx& c) {
 
     const core::HostPairs r = p->kind == Period::Kind::Window
                                   ? d.db.host_pairs_window(p->res, p->range_s, c.env.now)
-                                  : d.db.host_pairs_range(p->from, p->to, p->res, c.env.now);
+                                  : d.db.host_pairs_stitched(p->from, p->to, c.env.now);
     if (!r.ok) {
         err("Cannot read host totals from " + d.path + ": " + d.db.last_query_error());
         return kExitRuntime;
@@ -517,7 +523,7 @@ int cmd_types(const Ctx& c) {
 
     const core::TypeTotals r = p->kind == Period::Kind::Window
                                    ? d.db.type_totals_window(p->res, p->range_s, c.env.now)
-                                   : d.db.type_totals_range(p->from, p->to, p->res, c.env.now);
+                                   : d.db.type_totals_stitched(p->from, p->to, c.env.now);
     if (!r.ok) {
         err("Traffic types could not be read from " + d.path + ": " + d.db.last_query_error());
         return kExitRuntime;
