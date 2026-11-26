@@ -398,6 +398,190 @@ TypeTotals HistoryDb::type_totals(std::int64_t from, std::int64_t to, std::int64
     return r;
 }
 
+namespace {
+
+const char* table_name(Table t) {
+    switch (t) {
+        case Table::Iface: return "iface_samples";
+        case Table::App:   return "app_samples";
+        case Table::Host:  return "app_host_samples";
+        case Table::Type:  return "type_samples";
+    }
+    return "iface_samples";
+}
+
+}  // namespace
+
+std::int64_t HistoryDb::tier_end(Table t, int res, std::int64_t from, std::int64_t to) {
+    std::string sql = "SELECT MAX(ts) FROM ";
+    sql += table_name(t);
+    sql += " WHERE res=? AND ts>=? AND ts<=?";
+    Stmt q(db_, sql);
+    q.bind(res).bind(from).bind(to);
+    if (q.step() && !q.null(0)) return bandsight::bucket_next(q.i64(0), res);
+    if (!q.done()) fail();
+    return from;
+}
+
+std::optional<std::int64_t> HistoryDb::first_sample_ts() {
+    query_error_.clear();
+    // Per tier, so each MIN() is one primary-key seek.
+    Stmt q(db_,
+        "SELECT MIN(t) FROM ("
+        "  SELECT MIN(ts) AS t FROM iface_samples WHERE res=1"
+        "  UNION ALL SELECT MIN(ts) AS t FROM iface_samples WHERE res=60"
+        "  UNION ALL SELECT MIN(ts) AS t FROM iface_samples WHERE res=3600"
+        "  UNION ALL SELECT MIN(ts) AS t FROM iface_samples WHERE res=86400)");
+    if (q.step() && !q.null(0)) return q.i64(0);
+    if (!q.done()) fail();
+    return std::nullopt;
+}
+
+std::vector<HistoryDb::TierSpan> HistoryDb::tier_spans(Table t, std::int64_t from,
+                                                       std::int64_t to, std::int64_t now) {
+    const int res = tier_for(t, from, now);
+    const std::int64_t start = bandsight::bucket_start(from, res);
+    if (res == 1) return {{1, start, to}};   // per-second rows are written live
+    std::vector<TierSpan> spans;
+    std::int64_t cur = start;
+    for (const int r : {86400, 3600}) {      // coarsest first
+        if (r > res) continue;
+        const std::int64_t end = tier_end(t, r, cur, to);
+        if (end > cur) {
+            spans.push_back({r, cur, end - 1});
+            cur = end;
+        }
+    }
+    spans.push_back({60, cur, to});          // minutes reach `to`
+    return spans;
+}
+
+std::optional<std::vector<IfaceTotal>> HistoryDb::iface_totals_stitched(std::int64_t from,
+                                                                        std::int64_t to,
+                                                                        std::int64_t now) {
+    std::optional<std::vector<IfaceTotal>> out;
+    for (const TierSpan& sp : tier_spans(Table::Iface, from, to, now)) {
+        auto part = iface_totals(sp.from, sp.to, sp.res);
+        if (!part) return std::nullopt;
+        if (!out) {
+            out = std::move(part);
+            continue;
+        }
+        for (IfaceTotal& p : *part) {
+            auto it = std::find_if(out->begin(), out->end(),
+                                   [&](const IfaceTotal& o) { return o.name == p.name; });
+            if (it == out->end()) {
+                out->push_back(std::move(p));
+                continue;
+            }
+            it->rx += p.rx;
+            it->tx += p.tx;
+            it->id = p.id;       // the newest span's newest ifindex and kind
+            it->kind = p.kind;
+            for (int id : p.ids)
+                if (std::find(it->ids.begin(), it->ids.end(), id) == it->ids.end())
+                    it->ids.push_back(id);
+        }
+    }
+    return out;
+}
+
+std::optional<std::vector<AppTotal>> HistoryDb::app_totals_stitched(std::int64_t from,
+                                                                    std::int64_t to,
+                                                                    std::int64_t now) {
+    std::optional<std::vector<AppTotal>> out;
+    const auto spans = tier_spans(Table::App, from, to, now);
+    for (const TierSpan& sp : spans) {
+        auto part = app_totals(sp.from, sp.to, sp.res);
+        if (!part) return std::nullopt;
+        if (!out) {
+            out = std::move(part);
+            continue;
+        }
+        for (AppTotal& p : *part) {
+            auto it = std::find_if(out->begin(), out->end(),
+                                   [&](const AppTotal& o) { return o.id == p.id; });
+            if (it == out->end()) {
+                out->push_back(std::move(p));
+            } else {
+                it->rx += p.rx;
+                it->tx += p.tx;
+            }
+        }
+    }
+    if (out && spans.size() > 1)
+        std::stable_sort(out->begin(), out->end(), [](const AppTotal& a, const AppTotal& b) {
+            return a.rx + a.tx > b.rx + b.tx;
+        });
+    return out;
+}
+
+HostPairs HistoryDb::host_pairs_stitched(std::int64_t from, std::int64_t to, std::int64_t now) {
+    HostPairs out;
+    bool first = true;
+    std::string err;
+    for (const TierSpan& sp : tier_spans(Table::Host, from, to, now)) {
+        HostPairs part = host_pairs_range(sp.from, sp.to, sp.res, now);
+        if (!part.ok && err.empty()) err = query_error_;
+        if (first) {
+            out = std::move(part);
+            first = false;
+            if (!out.collected) return out;
+            continue;
+        }
+        out.ok = out.ok && part.ok;
+        for (AppHostTotal& p : part.pairs) {
+            auto it = std::find_if(out.pairs.begin(), out.pairs.end(), [&](const AppHostTotal& o) {
+                return o.app_id == p.app_id && o.host_id == p.host_id;
+            });
+            if (it == out.pairs.end()) {
+                out.pairs.push_back(std::move(p));
+            } else {
+                it->rx += p.rx;
+                it->tx += p.tx;
+            }
+        }
+    }
+    if (!out.ok) {
+        out.pairs.clear();
+        query_error_ = err;
+    }
+    return out;
+}
+
+TypeTotals HistoryDb::type_totals_stitched(std::int64_t from, std::int64_t to, std::int64_t now) {
+    TypeTotals out;
+    bool first = true;
+    std::string err;
+    for (const TierSpan& sp : tier_spans(Table::Type, from, to, now)) {
+        TypeTotals part = type_totals_range(sp.from, sp.to, sp.res, now);
+        if (!part.ok && err.empty()) err = query_error_;
+        if (first) {
+            out = std::move(part);
+            first = false;
+            if (!out.collected) return out;
+            continue;
+        }
+        out.ok = out.ok && part.ok;
+        for (const TypeTotal& p : part.totals) {
+            auto it = std::find_if(out.totals.begin(), out.totals.end(), [&](const TypeTotal& o) {
+                return o.proto == p.proto && o.port == p.port;
+            });
+            if (it == out.totals.end()) {
+                out.totals.push_back(p);
+            } else {
+                it->rx += p.rx;
+                it->tx += p.tx;
+            }
+        }
+    }
+    if (!out.ok) {
+        out.totals.clear();
+        query_error_ = err;
+    }
+    return out;
+}
+
 std::uint64_t HistoryDb::sum_over(int res, std::int64_t from, std::int64_t to,
                                   std::uint64_t& tx_out) {
     Stmt q(db_,

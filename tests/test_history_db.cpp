@@ -4,6 +4,7 @@
 // live-frame decoder.
 #include <grp.h>
 #include <sys/stat.h>
+#include <sqlite3.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -13,11 +14,13 @@
 #include <fstream>
 
 #include "check.h"
+#include "core/cycle.h"
 #include "core/frames.h"
 #include "core/history_db.h"
 #include "core/tiers.h"
 #include "fixture_db.h"
 #include "json_frame.h"
+#include "time_buckets.h"
 
 using namespace bandsight;
 using bandsight::fixture::kFixtureNow;
@@ -201,6 +204,111 @@ void tiers() {
     CHECK(tier_for(Table::Type, now - 89 * kDay - 1, now) == 86400);
 }
 
+// A period read across the daemon's retention tiers: the coarsest tier still
+// holding its start, then finer tiers from where each one's newest row ends.
+std::uint64_t measured(const std::optional<std::vector<core::IfaceTotal>>& v) {
+    std::uint64_t sum = 0;
+    if (v)
+        for (const auto& i : *v)
+            if (i.kind == "physical" || i.kind == "wifi") sum += i.rx + i.tx;
+    return sum;
+}
+
+std::uint64_t type_sum(const core::TypeTotals& t) {
+    std::uint64_t sum = 0;
+    for (const auto& x : t.totals) sum += x.rx + x.tx;
+    return sum;
+}
+
+bool has_host(const core::HostPairs& h, const std::string& name) {
+    for (const auto& p : h.pairs)
+        if (p.hostname == name) return true;
+    return false;
+}
+
+void stitched(const std::string& dir) {
+    using core::Table;
+    using fixture::kDay;
+    const std::int64_t now = kFixtureNow;
+    const std::string fixture_db = dir + "/fixture.db";
+    const std::string pruned = dir + "/pruned.db";
+    const std::string lagged = dir + "/lagged.db";
+
+    // What a live database holds: the daemon's own retention, run at now.
+    std::filesystem::copy_file(fixture_db, pruned);
+    {
+        Store s(pruned);
+        enforce_retention(s.handle(), now);
+    }
+    // And one whose daily rollup is three days behind: the events 3 days ago
+    // are then only in the hourly rows (the minute type rows are pruned).
+    std::filesystem::copy_file(pruned, lagged);
+    {
+        Store s(lagged);
+        const std::string cut = std::to_string(bandsight::bucket_start(now - 3 * kDay, 86400));
+        for (const char* t : {"iface_samples", "app_samples", "app_host_samples", "type_samples"}) {
+            std::string sql = "DELETE FROM ";
+            sql += t;
+            sql += " WHERE res=86400 AND ts>=";
+            sql += cut;
+            CHECK(sqlite3_exec(s.handle(), sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
+        }
+    }
+
+    const core::Cycle cycle = core::cycle_for(now, 1);
+    core::HistoryDb p, f, l;
+    CHECK(p.open(pruned) && f.open(fixture_db) && l.open(lagged));
+
+    // Git's host, 3 days ago, is only in the hourly host rows once the minute
+    // rows are pruned (2 days). Reading the minute tier alone loses it.
+    CHECK(has_host(p.host_pairs_stitched(cycle.start, now, now), "github.com"));
+    CHECK(!has_host(p.host_pairs_range(cycle.start, now, 60, now), "github.com"));
+
+    // "This month" is the quota bar's number.
+    CHECK(measured(p.iface_totals_stitched(cycle.start, now, now)) == p.quota(now).used);
+
+    // Inside the minute tier the stitched read is the plain one.
+    const auto stitched_apps = f.app_totals_stitched(cycle.start, now, now);
+    const auto plain_apps = f.app_totals(bandsight::bucket_start(cycle.start, 60), now, 60);
+    CHECK(stitched_apps.has_value() && plain_apps.has_value());
+    if (stitched_apps && plain_apps) {
+        CHECK(stitched_apps->size() == plain_apps->size());
+        for (std::size_t i = 0; i < std::min(stitched_apps->size(), plain_apps->size()); ++i)
+            CHECK((*stitched_apps)[i].id == (*plain_apps)[i].id &&
+                  (*stitched_apps)[i].rx == (*plain_apps)[i].rx &&
+                  (*stitched_apps)[i].tx == (*plain_apps)[i].tx);
+    }
+
+    // Rollup lag: 100 days on, the fixture's start is in the daily tier; days
+    // the daily rollup has not written yet come from the hourly rows.
+    const std::int64_t later = now + 100 * kDay;
+    const auto first = f.first_sample_ts();
+    CHECK(first == bandsight::bucket_start(now - 20 * kDay, 86400));
+    const std::int64_t all_from = bandsight::bucket_start(first.value_or(0), 86400);
+    const std::uint64_t full = type_sum(f.type_totals_range(all_from, now, 60, now));
+    CHECK(full > 0);
+    CHECK(type_sum(p.type_totals_stitched(all_from, now, later)) == full);
+    CHECK(type_sum(l.type_totals_stitched(all_from, now, later)) == full);
+
+    // Where each tier's data ends: the day after its newest closed day, or the
+    // start when it has none.
+    CHECK(p.tier_end(Table::Iface, 86400, all_from, now) == bandsight::bucket_start(now, 86400));
+    CHECK(p.tier_end(Table::Iface, 86400, now, now) == now);
+
+    // A brand-new install: no first sample, and nothing fails.
+    const std::string empty = dir + "/empty.db";
+    {
+        Store s(empty);
+        s.migrate();
+    }
+    core::HistoryDb e;
+    CHECK(e.open(empty));
+    CHECK(!e.first_sample_ts());
+    const auto none = e.iface_totals_stitched(cycle.start, now, now);
+    CHECK(none.has_value());
+    CHECK(measured(none) == 0);
+}
+
 void parsing() {
     CHECK(core::parse_u64("100000000000") == 100'000'000'000ull);
     CHECK(core::parse_u64(" 7 ") == 7u);
@@ -226,6 +334,7 @@ int main() {
     frames();
     parsing();
     tiers();
+    stitched(dir);
 
     std::filesystem::remove_all(dir);
     return g_failures == 0 ? 0 : 1;

@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "core/tiers.h"
+
 struct sqlite3;
 
 namespace bandsight::core {
@@ -172,6 +174,30 @@ public:
     TypeTotals type_totals_window(int res, std::int64_t range_s, std::int64_t now);
     TypeTotals type_totals_range(std::int64_t from, std::int64_t to, int res, std::int64_t now);
 
+    // A period of any age, read across the daemon's retention tiers: from the
+    // coarsest tier still holding `from` (tier_for) up to where that tier's
+    // newest row ends, then each finer tier from there, minutes last, to `to`.
+    // Coarse tiers only hold CLOSED buckets and lag, so the split is taken from
+    // the data (tier_end), never from the clock - the same rule as quota().
+    // [from, to] is inclusive, like the range reads; `now` picks the tiers and
+    // is the live minute for the host and type rows. Results merge per
+    // interface name, application, (app, host) pair and (proto, port).
+    std::optional<std::vector<IfaceTotal>> iface_totals_stitched(std::int64_t from,
+                                                                 std::int64_t to,
+                                                                 std::int64_t now);
+    std::optional<std::vector<AppTotal>> app_totals_stitched(std::int64_t from, std::int64_t to,
+                                                             std::int64_t now);
+    HostPairs host_pairs_stitched(std::int64_t from, std::int64_t to, std::int64_t now);
+    TypeTotals type_totals_stitched(std::int64_t from, std::int64_t to, std::int64_t now);
+
+    // Where table t's rows at tier res in [from, to] end: the bucket after the
+    // newest one, or `from` when there are none.
+    std::int64_t tier_end(Table t, int res, std::int64_t from, std::int64_t to);
+
+    // The oldest interface row of any tier; nullopt when there is none (a new
+    // install) or the read failed.
+    std::optional<std::int64_t> first_sample_ts();
+
     // The cycle containing now (from config cycle_start_day), the cap (config
     // cap_bytes), what the measured interfaces moved in it so far, and the
     // linear projection to its end.
@@ -181,6 +207,15 @@ public:
     std::optional<std::string> config_value(const std::string& key);
 
 private:
+    // One tier's share of a stitched period: rows at res in [from, to].
+    struct TierSpan {
+        int res = 60;
+        std::int64_t from = 0;
+        std::int64_t to = 0;
+    };
+    std::vector<TierSpan> tier_spans(Table t, std::int64_t from, std::int64_t to,
+                                     std::int64_t now);
+
     std::uint64_t sum_over(int res, std::int64_t from, std::int64_t to, std::uint64_t& tx_out);
     void fail();   // records SQLite's message for last_query_error()
 
