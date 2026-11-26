@@ -308,7 +308,7 @@ if(BANDSIGHT_BUILD_TESTS)
 
   if(BANDSIGHT_BUILD_GUI)
     add_executable(test_history_query tests/test_history_query.cpp
-        gui/history_store.cpp)
+        gui/history_store.cpp gui/period.cpp)
     set_target_properties(test_history_query PROPERTIES AUTOMOC ON)
     target_include_directories(test_history_query PRIVATE ${CMAKE_SOURCE_DIR}/gui)
     target_link_libraries(test_history_query PRIVATE bandsight_core Qt6::Core Qt6::Sql)
@@ -319,7 +319,7 @@ if(BANDSIGHT_BUILD_TESTS)
     # and bandsight-cli's periods against the GUI's windows.
     add_executable(test_query_parity tests/test_query_parity.cpp
         tests/legacy/legacy_history_store.cpp tests/legacy/legacy_logic.cpp
-        gui/history_store.cpp gui/units.cpp gui/service_names.cpp gui/host_class.cpp
+        gui/history_store.cpp gui/period.cpp gui/units.cpp gui/service_names.cpp gui/host_class.cpp
         gui/app_labels.cpp)
     set_target_properties(test_query_parity PROPERTIES AUTOMOC ON)
     target_include_directories(test_query_parity PRIVATE ${CMAKE_SOURCE_DIR}/gui

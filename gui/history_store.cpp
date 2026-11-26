@@ -4,6 +4,8 @@
 #include <QDateTime>
 #include <QDebug>
 
+#include "time_buckets.h"
+
 namespace bandsight::gui {
 
 namespace {
@@ -64,8 +66,12 @@ void HistoryStore::queryIfaceTotals(Window w, qint64 now) {
 }
 
 void HistoryStore::queryIfaceTotalsRange(qint64 from, qint64 to, int res) {
+    emitIfaceTotals(db_.iface_totals(from, to, res));
+}
+
+void HistoryStore::emitIfaceTotals(const std::optional<std::vector<core::IfaceTotal>>& totals) {
     QVector<IfaceTotal> out;
-    if (const auto totals = db_.iface_totals(from, to, res)) {
+    if (totals) {
         for (const core::IfaceTotal& c : *totals) {
             IfaceTotal t;
             t.id = c.id;
@@ -95,8 +101,11 @@ void HistoryStore::queryAppTotals(Window w, qint64 now) {
 }
 
 void HistoryStore::queryAppTotalsRange(qint64 from, qint64 to, int res) {
+    emitAppTotals(db_.app_totals(from, to, res));
+}
+
+void HistoryStore::emitAppTotals(const std::optional<std::vector<core::AppTotal>>& totals) {
     QVector<AppTotal> out;
-    const auto totals = db_.app_totals(from, to, res);
     if (totals) {
         for (const core::AppTotal& c : *totals)
             out.push_back({c.id, qs(c.exe), qs(c.name), c.rx, c.tx});
@@ -153,6 +162,35 @@ void HistoryStore::emitTypeTotals(const core::TypeTotals& r) {
     out.reserve(qsizetype(r.totals.size()));
     for (const core::TypeTotal& c : r.totals) out.push_back({c.proto, c.port, c.rx, c.tx});
     emit typeTotals(out, true, r.since, r.ok);
+}
+
+void HistoryStore::queryPeriodTotals(qint64 from, qint64 to, qint64 now) {
+    emitIfaceTotals(db_.iface_totals_stitched(from, to, now));
+    emitAppTotals(db_.app_totals_stitched(from, to, now));
+    emitHostPairs(db_.host_pairs_stitched(from, to, now));
+    emitTypeTotals(db_.type_totals_stitched(from, to, now));
+}
+
+void HistoryStore::queryPeriodSeries(Period p, QSet<int> ifindexes, qint64 now) {
+    const int res = period_graph_res(p, now);
+    const qint64 start = bandsight::bucket_start(p.from, res);
+    // The coarse tiers only hold closed buckets and lag; ending where the data
+    // ends keeps the rollup's lag from being drawn as an idle network.
+    const qint64 end = db_.tier_end(core::Table::Iface, res, start, period_span(p, now).second);
+    const std::vector<int> ids(ifindexes.begin(), ifindexes.end());
+    bool ok = true;
+    const auto points = db_.series(res, start, end, ids, &ok);
+    if (!ok) warn("period series query failed, emitting an all-zero series:", db_);
+    QVector<SeriesPoint> out;
+    out.reserve(qsizetype(points.size()));
+    for (const auto& pt : points) out.push_back({pt.ts, pt.rx, pt.tx});
+    emit periodSeries(p, out);
+}
+
+void HistoryStore::queryFirstSample() {
+    const auto ts = db_.first_sample_ts();
+    if (!ts && !db_.last_query_error().empty()) warn("first sample query failed:", db_);
+    emit firstSample(ts.value_or(0));
 }
 
 // Usage against the data cap (spec §7): see core::HistoryDb::quota for why it

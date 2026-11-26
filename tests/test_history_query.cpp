@@ -6,16 +6,94 @@
 
 #include <sqlite3.h>
 
+#include <cstdlib>
+#include <ctime>
+
 #include "check.h"
+#include "core/cycle.h"
+#include "fixture_db.h"
 #include "history_store.h"
+#include "period.h"
 #include "store.h"
+#include "time_buckets.h"
 
 using namespace bandsight;
+using fixture::kFixtureNow;
+
+namespace {
+
+bool has_host(const QVector<gui::AppHostTotal>& pairs, const QString& name) {
+    for (const auto& p : pairs)
+        if (p.hostname == name) return true;
+    return false;
+}
+
+// A billing cycle or all time: totals stitched across the retention tiers, a
+// graph series exactly once per request (MainWindow counts the replies), and
+// the first sample the period list starts from.
+void period_queries(const QString& dir) {
+    const QString path = dir + QStringLiteral("/fixture.db");
+    fixture::write(path.toStdString());
+    const core::Cycle cycle = core::cycle_for(kFixtureNow, 1);
+
+    gui::HistoryStore h;
+    h.open(path);
+    int ifaces = 0, apps = 0, hosts = 0, types = 0, series = 0, firsts = 0;
+    QVector<gui::AppHostTotal> pairs;
+    gui::Period got;
+    QVector<gui::SeriesPoint> points;
+    qint64 first = -1;
+    QObject::connect(&h, &gui::HistoryStore::ifaceTotals, [&] { ++ifaces; });
+    QObject::connect(&h, &gui::HistoryStore::appTotals, [&] { ++apps; });
+    QObject::connect(&h, &gui::HistoryStore::hostPairs,
+                     [&](const QVector<gui::AppHostTotal>& p) { ++hosts; pairs = p; });
+    QObject::connect(&h, &gui::HistoryStore::typeTotals, [&] { ++types; });
+    QObject::connect(&h, &gui::HistoryStore::periodSeries,
+                     [&](const gui::Period& p, const QVector<gui::SeriesPoint>& pts) {
+                         ++series;
+                         got = p;
+                         points = pts;
+                     });
+    QObject::connect(&h, &gui::HistoryStore::firstSample, [&](qint64 ts) { ++firsts; first = ts; });
+
+    h.queryPeriodTotals(cycle.start, kFixtureNow, kFixtureNow);
+    CHECK(ifaces == 1 && apps == 1 && hosts == 1 && types == 1);
+    CHECK(has_host(pairs, QStringLiteral("github.com")));
+
+    gui::Period month;
+    month.kind = gui::Period::Kind::Cycle;
+    month.from = cycle.start;
+    month.to = cycle.end;
+    month.current = true;
+    h.queryPeriodSeries(month, {2, 3}, kFixtureNow);
+    const qint64 hour = bandsight::bucket_start(kFixtureNow, 3600);
+    CHECK(series == 1 && got == month);
+    CHECK(!points.isEmpty() && points.front().ts == cycle.start && points.back().ts < hour);
+    CHECK(points.size() == (hour - cycle.start) / 3600);
+
+    h.queryFirstSample();
+    CHECK(firsts == 1 && first == bandsight::bucket_start(kFixtureNow - 20 * fixture::kDay, 86400));
+
+    // Never opened: still exactly one reply each, and no first sample.
+    gui::HistoryStore closed;
+    int closed_series = 0;
+    qint64 closed_first = -1;
+    QObject::connect(&closed, &gui::HistoryStore::periodSeries, [&] { ++closed_series; });
+    QObject::connect(&closed, &gui::HistoryStore::firstSample, [&](qint64 ts) { closed_first = ts; });
+    closed.queryPeriodSeries(month, {2, 3}, kFixtureNow);
+    closed.queryFirstSample();
+    CHECK(closed_series == 1 && closed_first == 0);
+}
+
+}  // namespace
 
 int main(int argc, char** argv) {
+    ::setenv("TZ", "UTC", 1);   // the fixture's times are UTC
+    ::tzset();
     QCoreApplication app(argc, argv);
     QTemporaryDir dir;
     CHECK(dir.isValid());
+    period_queries(dir.path());
     const QString path = dir.filePath(QStringLiteral("t.db"));
 
     const std::int64_t ts = 1'700'000'040;   // a minute boundary

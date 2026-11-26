@@ -7,6 +7,7 @@
 
 #include "core/history_db.h"
 #include "frame_types.h"
+#include "period.h"
 #include "quota.h"
 
 namespace bandsight::gui {
@@ -48,6 +49,19 @@ public slots:
     void queryTypeTotals(Window w, qint64 now);
     void queryTypeTotalsRange(qint64 from, qint64 to, int res);
 
+    // A billing cycle or all time. The totals are read across the retention
+    // tiers (core::HistoryDb::*_stitched) over [from, to], and arrive on the
+    // same four signals as the window queries.
+    void queryPeriodTotals(qint64 from, qint64 to, qint64 now);
+    // Its graph: one point per period_graph_res(p) bucket from the period's
+    // start to where that tier's newest row ends - never a zero-filled tail
+    // the rollup has not reached. Emits periodSeries exactly once, failures
+    // included: MainWindow counts the replies.
+    void queryPeriodSeries(Period p, QSet<int> ifindexes, qint64 now);
+    // The oldest stored sample, where the period list starts. Emits
+    // firstSample(0) when there is none or the read failed.
+    void queryFirstSample();
+
 signals:
     // Both carry the path they refer to. Without it a caller cannot tell a reply
     // to its current open from a reply to one it superseded, which is B5: two
@@ -55,6 +69,8 @@ signals:
     void opened(const QString& db_path);
     void openFailed(const QString& db_path, const QString& reason);  // + SQLite's message
     void series(Window w, QVector<SeriesPoint> points);
+    void periodSeries(Period p, QVector<SeriesPoint> points);
+    void firstSample(qint64 ts);
     void ifaceTotals(QVector<IfaceTotal> totals);
     // ok=false: the query failed and totals is empty, which is not the same
     // as "no application moved anything" (a degraded daemon, BPF not loaded).
@@ -72,7 +88,9 @@ signals:
     void quota(QuotaInfo info);
 
 private:
-    // The host and type answers proper, from core's result to the signal.
+    // The answers proper, from core's result to the signal.
+    void emitIfaceTotals(const std::optional<std::vector<core::IfaceTotal>>& totals);
+    void emitAppTotals(const std::optional<std::vector<core::AppTotal>>& totals);
     void emitHostPairs(const core::HostPairs& r);
     void emitTypeTotals(const core::TypeTotals& r);
 
