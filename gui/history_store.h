@@ -61,6 +61,10 @@ public slots:
     // The oldest stored sample, where the period list starts. Emits
     // firstSample(0) when there is none or the read failed.
     void queryFirstSample();
+    // The Choose dates window's total: bytes the measured interfaces moved over
+    // [from, to) (to clamped to now), read like the tabs' headline. Answers
+    // rangeTotal with the caller's token exactly once.
+    void queryRangeTotal(qint64 from, qint64 to, qint64 now, int token);
 
 signals:
     // Both carry the path they refer to. Without it a caller cannot tell a reply
@@ -71,6 +75,7 @@ signals:
     void series(Window w, QVector<SeriesPoint> points);
     void periodSeries(Period p, QVector<SeriesPoint> points);
     void firstSample(qint64 ts);
+    void rangeTotal(int token, quint64 bytes, bool ok);
     void ifaceTotals(QVector<IfaceTotal> totals);
     // ok=false: the query failed and totals is empty, which is not the same
     // as "no application moved anything" (a degraded daemon, BPF not loaded).

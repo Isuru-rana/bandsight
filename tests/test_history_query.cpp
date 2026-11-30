@@ -74,6 +74,21 @@ void period_queries(const QString& dir) {
     h.queryFirstSample();
     CHECK(firsts == 1 && first == bandsight::bucket_start(kFixtureNow - 20 * fixture::kDay, 86400));
 
+    // The Choose dates window's total: the measured interfaces over the
+    // range, the same read as the headline, answered with its token.
+    int totals = 0;
+    int got_token = 0;
+    quint64 got_bytes = 0;
+    QObject::connect(&h, &gui::HistoryStore::rangeTotal, [&](int t, quint64 b, bool ok) {
+        ++totals;
+        got_token = ok ? t : -1;
+        got_bytes = b;
+    });
+    h.queryRangeTotal(cycle.start, kFixtureNow, kFixtureNow, 7);
+    core::HistoryDb raw;
+    raw.open(path.toStdString());
+    CHECK(totals == 1 && got_token == 7 && got_bytes == raw.quota(kFixtureNow).used);
+
     // Never opened: still exactly one reply each, and no first sample.
     gui::HistoryStore closed;
     int closed_series = 0;

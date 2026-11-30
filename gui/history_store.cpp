@@ -4,6 +4,8 @@
 #include <QDateTime>
 #include <QDebug>
 
+#include <algorithm>
+
 #include "time_buckets.h"
 
 namespace bandsight::gui {
@@ -186,6 +188,18 @@ void HistoryStore::queryPeriodSeries(Period p, QSet<int> ifindexes, qint64 now) 
     out.reserve(qsizetype(points.size()));
     for (const auto& pt : points) out.push_back({pt.ts, pt.rx, pt.tx});
     emit periodSeries(p, out);
+}
+
+void HistoryStore::queryRangeTotal(qint64 from, qint64 to, qint64 now, int token) {
+    const auto totals = db_.iface_totals_stitched(from, std::min(to - 1, now), now);
+    quint64 bytes = 0;
+    if (totals) {
+        for (const core::IfaceTotal& t : *totals)
+            if (kind_is_measured(QString::fromStdString(t.kind))) bytes += t.rx + t.tx;
+    } else {
+        warn("range total query failed:", db_);
+    }
+    emit rangeTotal(token, bytes, totals.has_value());
 }
 
 void HistoryStore::queryFirstSample() {
