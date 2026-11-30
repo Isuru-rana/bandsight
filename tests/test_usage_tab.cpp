@@ -74,19 +74,25 @@ void periods(UsageTab& tab) {
         wanted = p;
     });
 
+    const Period r1 = Period::range(midnight(2026, 10, 5), midnight(2026, 11, 19));
+    int choose = 0;
+    QObject::connect(&tab, &UsageTab::chooseDatesRequested, [&] { ++choose; });
+
     tab.setFixedPeriods(list);
-    CHECK(combo->count() == 17);
-    CHECK(combo->findText(QStringLiteral("October 2026")) >= 0);
-    CHECK(combo->findText(QStringLiteral("All time")) >= 0);
+    CHECK(combo->count() == 14);
+    CHECK(combo->findText(QStringLiteral("All time")) >= 0 && combo->findText(QStringLiteral("October 2026")) < 0);
     CHECK(asked == 0);
 
-    tab.selectPeriod(list[1]);
-    CHECK(combo->currentText() == QLatin1String("October 2026"));
-    CHECK(tab.selectedPeriod() == list[1]);
-    CHECK(asked == 0);
+    // A chosen range is reflected, never re-announced.
+    tab.setCustomPeriod(r1);
+    CHECK(combo->currentText() == period_label(r1) && tab.selectedPeriod() == r1 && asked == 0);
+
+    // Choose dates asks for the window and leaves the selection alone.
+    combo->setCurrentIndex(combo->count() - 1);
+    CHECK(choose == 1 && asked == 0 && tab.selectedPeriod() == r1);
 
     combo->setCurrentIndex(combo->findText(QStringLiteral("All time")));
-    CHECK(asked == 1 && wanted == list[5]);
+    CHECK(asked == 1 && wanted == list[1]);
 
     // The timeline's labels follow its time span, not its point count: 118
     // daily points all read "00:00" as times, and 1800 seconds read as dates.
@@ -108,9 +114,9 @@ void periods(UsageTab& tab) {
     CHECK(tab.period() == QLatin1String("Everything below covers the last 24 hours"));
     tab.setPeriod(list[0]);
     CHECK(tab.period() == QLatin1String("Everything below covers this month"));
+    tab.setPeriod(r1);
+    CHECK(tab.period() == QString::fromUtf8("Everything below covers 5 Oct \u2013 18 Nov 2026"));
     tab.setPeriod(list[1]);
-    CHECK(tab.period() == QLatin1String("Everything below covers October 2026"));
-    tab.setPeriod(list[5]);
     CHECK(tab.period() == QLatin1String("Everything below covers all time, since 31 Jul 2026"));
 }
 

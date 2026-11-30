@@ -4,6 +4,8 @@
 #include <QVector>
 #include <QWidget>
 
+#include <optional>
+
 #include "frame_types.h"
 #include "live_ring.h"
 #include "period.h"
@@ -43,6 +45,9 @@ public:
     // the selection; when the selected entry is gone, or the period it names
     // has moved (this month, at a rollover), announces the new one.
     void setFixedPeriods(const QVector<Period>& fixed);
+    // A range from the Choose dates window: one dropdown entry (a newer one
+    // replaces it), selected, and announced like any period change.
+    void setCustomPeriod(const Period& p);
 
     // What the chart is actually plotting, for tests. Painting itself is checked
     // by pixel in the chart's own tests; these exist so the data-source wiring is
@@ -68,6 +73,8 @@ public slots:
 signals:
     void seriesNeeded(Period p, QSet<int> ifindexes, qint64 now);
     void periodChanged(Period p);
+    // The user picked "Choose dates…". The selection stays where it was.
+    void chooseDatesRequested();
 
     // Exactly what was plotted, whatever the source. The Usage timeline mirrors
     // this rather than re-deriving the series, which is what makes the 5-minute
@@ -86,6 +93,8 @@ private:
     // round of queries whose replies the supersession guard then dropped.
     Period last_period_;
     QVector<Period> fixed_;
+    std::optional<Period> custom_;
+    void onComboChanged();
     QSet<int> visible_;
     bool needs_seed_ = false;
 

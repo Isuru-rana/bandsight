@@ -4,6 +4,7 @@
 #include <QComboBox>
 #include <QDateTime>
 #include <QHBoxLayout>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 
 #include "period_combo.h"
@@ -32,12 +33,35 @@ GraphTab::GraphTab(QWidget* parent)
 
     last_period_ = period();
     needs_seed_ = is_live(last_period_);
-    connect(combo_, &QComboBox::currentIndexChanged, this, &GraphTab::refresh);
+    connect(combo_, &QComboBox::currentIndexChanged, this, &GraphTab::onComboChanged);
     refresh();
 }
 
 Period GraphTab::period() const {
-    return period_from_key(combo_->currentData().toString(), fixed_);
+    return period_from_key(combo_->currentData().toString(), fixed_, custom_);
+}
+
+void GraphTab::onComboChanged() {
+    if (combo_->currentData().toString() == QLatin1String(kChooseKey)) {
+        // Not a period: put the selection back, then ask for the window.
+        {
+            const QSignalBlocker block(combo_);
+            combo_->setCurrentIndex(combo_->findData(period_key(last_period_)));
+        }
+        emit chooseDatesRequested();
+        return;
+    }
+    refresh();
+}
+
+void GraphTab::setCustomPeriod(const Period& p) {
+    custom_ = p;
+    fill_period_combo(combo_, fixed_, custom_);
+    {
+        const QSignalBlocker block(combo_);
+        combo_->setCurrentIndex(combo_->findData(period_key(p)));
+    }
+    refresh();
 }
 
 void GraphTab::selectPeriod(const Period& p) {
@@ -47,7 +71,7 @@ void GraphTab::selectPeriod(const Period& p) {
 
 void GraphTab::setFixedPeriods(const QVector<Period>& fixed) {
     fixed_ = fixed;
-    fill_period_combo(combo_, fixed_);
+    fill_period_combo(combo_, fixed_, custom_);
     // A fallback, or this month moving on at a rollover: either way the
     // period on screen is no longer the one the numbers were asked for.
     if (period() != last_period_) refresh();
@@ -121,12 +145,12 @@ void GraphTab::redraw(const QVector<SeriesPoint>& pts) {
     // goes through here, so the chart and the Usage timeline cannot disagree.
     const Period p = period();
     if (is_fixed(p)) {
-        // A cycle's axis is the whole cycle, this one's future included, so a
+        // A cycle's or chosen range's axis is the whole span, any future part included, so a
         // month reads left to right the same way every day of it; all time ends
         // now.
         const qint64 now = QDateTime::currentSecsSinceEpoch();
         chart_->setSeriesSpan(pts, period_graph_res(p, now), p.from,
-                              p.kind == Period::Kind::Cycle ? p.to : now, now);
+                              p.kind == Period::Kind::AllTime ? now : p.to, now);
     } else {
         chart_->setSeries(pts, p.window);
     }

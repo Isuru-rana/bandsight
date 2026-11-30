@@ -4,6 +4,8 @@
 #include <QVector>
 #include <QWidget>
 
+#include <optional>
+
 #include "frame_types.h"
 #include "period.h"
 
@@ -96,11 +98,15 @@ public slots:
     // the single source of truth (the graph's combo) and pushes it back here.
     void setFixedPeriods(const QVector<Period>& fixed);
     void selectPeriod(const Period& p);
+    // The range chosen in the Choose dates window, reflected like selectPeriod.
+    void setCustomPeriod(const Period& p);
     Period selectedPeriod() const;
     QComboBox* periodCombo() const { return periods_; }
 
 signals:
     void periodChangeRequested(Period p);
+    // The user picked "Choose dates…". The selection stays where it was.
+    void chooseDatesRequested();
 
 public slots:
 
@@ -146,6 +152,8 @@ private:
     QLabel* excluding_;
     QComboBox* periods_;
     QVector<Period> fixed_;
+    std::optional<Period> custom_;
+    QString shown_key_;   // the entry on screen, to go back to from "Choose dates…"
 };
 
 }  // namespace bandsight::gui

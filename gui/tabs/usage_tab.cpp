@@ -129,7 +129,17 @@ UsageTab::UsageTab(QWidget* parent)
     // applies to. It used to live on the Graph tab, one tab away from every
     // number it governed - the same coupling U1 documents for the Interfaces
     // totals, and worse here because this whole screen is totals.
+    shown_key_ = periods_->currentData().toString();
     connect(periods_, &QComboBox::currentIndexChanged, this, [this] {
+        if (periods_->currentData().toString() == QLatin1String(kChooseKey)) {
+            {
+                const QSignalBlocker block(periods_);
+                periods_->setCurrentIndex(periods_->findData(shown_key_));
+            }
+            emit chooseDatesRequested();
+            return;
+        }
+        shown_key_ = periods_->currentData().toString();
         emit periodChangeRequested(selectedPeriod());
     });
 
@@ -519,14 +529,21 @@ void UsageTab::setPeriodRange(qint64 from, qint64 to) {
 QString UsageTab::period() const { return period_->text(); }
 
 Period UsageTab::selectedPeriod() const {
-    return period_from_key(periods_->currentData().toString(), fixed_);
+    return period_from_key(periods_->currentData().toString(), fixed_, custom_);
 }
 
 void UsageTab::setFixedPeriods(const QVector<Period>& fixed) {
     fixed_ = fixed;
     // Blocked inside: a fallback here is reflected from the graph's own, which
     // MainWindow pushes back through selectPeriod.
-    fill_period_combo(periods_, fixed_);
+    fill_period_combo(periods_, fixed_, custom_);
+    shown_key_ = periods_->currentData().toString();
+}
+
+void UsageTab::setCustomPeriod(const Period& p) {
+    custom_ = p;
+    fill_period_combo(periods_, fixed_, custom_);
+    selectPeriod(p);
 }
 
 void UsageTab::selectPeriod(const Period& p) {
@@ -536,6 +553,7 @@ void UsageTab::selectPeriod(const Period& p) {
     // asking to change it, which would bounce straight back to MainWindow.
     const QSignalBlocker block(periods_);
     periods_->setCurrentIndex(i);
+    shown_key_ = periods_->currentData().toString();
 }
 
 void UsageTab::setSeries(const QVector<SeriesPoint>& points) {

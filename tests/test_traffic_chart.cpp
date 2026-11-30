@@ -39,50 +39,60 @@ void graph_periods() {
     const qint64 first = midnight(2026, 7, 31) + 600;
     const qint64 now = midnight(2026, 11, 26) + 3600;
     const QVector<Period> list = fixed_periods(first, now, 1);
+    const Period r1 = Period::range(midnight(2026, 10, 5), midnight(2026, 11, 19));
+    const Period r2 = Period::range(midnight(2026, 9, 1), midnight(2026, 10, 1));
     GraphTab g;
-    int changed = 0;
+    int changed = 0, choose = 0;
     QVector<Period> asked;
     QObject::connect(&g, &GraphTab::periodChanged, [&] { ++changed; });
+    QObject::connect(&g, &GraphTab::chooseDatesRequested, [&] { ++choose; });
     QObject::connect(&g, &GraphTab::seriesNeeded,
                      [&](const Period& p, const QSet<int>&, qint64) { asked.push_back(p); });
 
-    // Shown before the cycles arrive, as at startup: the dropdown still widens
-    // to fit them, or "October 2026" is cut to "October 202".
+    // Shown before the list arrives, as at startup: the dropdown still widens
+    // to fit its longest entry.
     g.show();
     QApplication::processEvents();
     g.setFixedPeriods(list);
     CHECK(changed == 0 && g.period() == Period::rolling(Window::FiveMin));   // the default stays
-    QApplication::processEvents();   // the layout settles
-    QComboBox knew_all;   // a dropdown filled before it was ever shown
-    fill_period_combo(&knew_all, list);
-    if (auto* combo = g.findChild<QComboBox*>())
-        CHECK(combo->width() >= knew_all.sizeHint().width());
+    auto* combo = g.findChild<QComboBox*>();
+    CHECK(combo && combo->count() == 14);
+    CHECK(combo && combo->itemText(combo->count() - 1) == QString::fromUtf8("Choose dates\u2026"));
 
-    g.selectPeriod(list[1]);
-    CHECK(changed == 1 && g.period() == list[1]);
-    CHECK(!asked.isEmpty() && asked.back() == list[1]);
+    // Choose dates asks for the window and changes nothing itself.
+    if (combo) combo->setCurrentIndex(combo->count() - 1);
+    CHECK(choose == 1 && changed == 0 && g.period() == Period::rolling(Window::FiveMin));
 
-    // October, hourly: the axis is the whole month.
+    // The chosen range becomes one entry, selected, drawn on its own axis.
+    g.setCustomPeriod(r1);
+    CHECK(changed == 1 && g.period() == r1 && !asked.isEmpty() && asked.back() == r1);
+    CHECK(combo && combo->currentText() == period_label(r1) && combo->count() == 15);
     QVector<SeriesPoint> hourly;
-    for (qint64 t = list[1].from; t < list[1].from + 48 * 3600; t += 3600) hourly.push_back({t, 3'600'000, 0});
-    g.onSeries(list[1], hourly);
+    for (qint64 t = r1.from; t < r1.from + 48 * 3600; t += 3600) hourly.push_back({t, 3'600'000, 0});
+    g.onSeries(r1, hourly);
     CHECK(g.plottedPoints().size() == hourly.size());
-    CHECK(g.chart()->axisRange() == qMakePair(list[1].from, list[1].to));
+    CHECK(g.chart()->axisRange() == qMakePair(r1.from, r1.to));
     CHECK(g.chart()->resolution() == 3600);
+    QApplication::processEvents();   // the layout settles
+    QComboBox knew_all;              // a dropdown filled before it was ever shown
+    fill_period_combo(&knew_all, list, r1);
+    if (combo) CHECK(combo->width() >= knew_all.sizeHint().width());
 
-    // A late reply for October while this month is selected draws nothing.
+    // A second range replaces the first; never two custom entries.
+    g.setCustomPeriod(r2);
+    CHECK(combo && combo->count() == 15 && combo->findText(period_label(r1)) < 0);
+
+    // A late reply for the old range while this month is selected draws nothing.
     g.selectPeriod(list[0]);
-    CHECK(changed == 2);
     const QVector<SeriesPoint> before = g.plottedPoints();
-    g.onSeries(list[1], {SeriesPoint{list[1].from, 1, 1}, SeriesPoint{list[1].from + 3600, 1, 1}});
+    g.onSeries(r2, {SeriesPoint{r2.from, 1, 1}, SeriesPoint{r2.from + 3600, 1, 1}});
     CHECK(g.plottedPoints().size() == before.size());
 
-    // The renewal day changes while October is selected: that entry is gone,
-    // and the selection falls back to this month, once.
-    g.selectPeriod(list[1]);
+    // The renewal day changes while this month is selected: the same entry now
+    // covers other days, and the tab says so once.
     changed = 0;
     g.setFixedPeriods(fixed_periods(first, now, 5));
-    CHECK(g.period().current && g.period().kind == Period::Kind::Cycle);
+    CHECK(g.period().current && g.period().from == midnight(2026, 11, 5));
     CHECK(changed == 1);
 }
 

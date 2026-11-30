@@ -2,11 +2,13 @@
 #include "period_combo.h"
 
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QSignalBlocker>
 
 namespace bandsight::gui {
 
-bool fill_period_combo(QComboBox* box, const QVector<Period>& fixed) {
+bool fill_period_combo(QComboBox* box, const QVector<Period>& fixed,
+                       const std::optional<Period>& custom) {
     const QString keep = box->currentData().toString();
     const QSignalBlocker block(box);
     // The cycles arrive after the window is first shown; sized on first show
@@ -17,18 +19,12 @@ bool fill_period_combo(QComboBox* box, const QVector<Period>& fixed) {
         const Period p = Period::rolling(w);
         box->addItem(period_label(p), period_key(p));
     }
-    bool cycles = false;
-    for (const Period& p : fixed) {
-        if (p.kind != Period::Kind::Cycle) continue;
-        if (!cycles) box->insertSeparator(box->count());
-        cycles = true;
-        box->addItem(period_label(p), period_key(p));
-    }
-    for (const Period& p : fixed) {
-        if (p.kind != Period::Kind::AllTime) continue;
-        box->insertSeparator(box->count());
-        box->addItem(period_label(p), period_key(p));
-    }
+    if (!fixed.isEmpty()) box->insertSeparator(box->count());
+    for (const Period& p : fixed) box->addItem(period_label(p), period_key(p));
+    box->insertSeparator(box->count());
+    if (custom) box->addItem(period_label(*custom), period_key(*custom));
+    box->addItem(QCoreApplication::translate("Period", "Choose dates\u2026"),
+                 QString::fromLatin1(kChooseKey));
     if (keep.isEmpty()) return false;
     const int i = box->findData(keep);
     if (i >= 0) {
@@ -40,7 +36,9 @@ bool fill_period_combo(QComboBox* box, const QVector<Period>& fixed) {
     return true;
 }
 
-Period period_from_key(const QString& key, const QVector<Period>& fixed) {
+Period period_from_key(const QString& key, const QVector<Period>& fixed,
+                       const std::optional<Period>& custom) {
+    if (custom && period_key(*custom) == key) return *custom;
     for (Window w : all_windows())
         if (period_key(Period::rolling(w)) == key) return Period::rolling(w);
     for (const Period& p : fixed)
