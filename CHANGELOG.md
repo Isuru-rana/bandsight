@@ -3,10 +3,10 @@
 What each release added, changed, fixed and removed. The section for a version
 is also the text of its [GitHub release](https://github.com/Isuru-rana/bandsight/releases).
 
-## [0.7.0] - 2026-11-26
+## [0.7.0] - 2026-11-30
 
 ### Added
-- Graph and Usage: past months and All time in the period list
+- Graph and Usage: Choose dates… window to pick days, months or years, with This month and All time in the period list
 
 ### Changed
 - Graph: 1 hour to 30 day windows show speed (Mb/s or MB/s), the average per minute or hour, not MB per bucket

@@ -4,12 +4,14 @@
 // Runs on Qt's offscreen platform (set by ctest).
 #include <QApplication>
 #include <QCalendarWidget>
+#include <QTextCharFormat>
 #include <QToolButton>
 
 #include <cstdlib>
 #include <ctime>
 
 #include "check.h"
+#include "colour_checks.h"
 #include "date_range_dialog.h"
 #include "units.h"
 
@@ -81,6 +83,32 @@ int main(int argc, char** argv) {
     DateRangeDialog again(QDate(2026, 7, 31), QDate(2026, 11, 26), 1,
                           Period::range(midnight(2026, 9, 1), midnight(2026, 10, 1)), nullptr);
     CHECK(again.period() == Period::range(midnight(2026, 9, 1), midnight(2026, 10, 1)));
+
+    // On a dark theme the shaded days stay readable: the live run showed white
+    // numbers on a near-white band.
+    {
+        QPalette dark;
+        dark.setColor(QPalette::Window, QColor(0x20, 0x23, 0x26));
+        dark.setColor(QPalette::Base, QColor(0x1b, 0x1e, 0x20));
+        dark.setColor(QPalette::Text, Qt::white);
+        dark.setColor(QPalette::WindowText, Qt::white);
+        dark.setColor(QPalette::Highlight, QColor(0x3d, 0xae, 0xe9));
+        dark.setColor(QPalette::HighlightedText, Qt::white);
+        QApplication::setPalette(dark);
+        DateRangeDialog dd(QDate(2026, 7, 31), QDate(2026, 11, 26), 1, std::nullopt, nullptr);
+        auto* c = dd.findChild<QCalendarWidget*>();
+        const QTextCharFormat f = c ? c->dateTextFormat(QDate(2026, 11, 10)) : QTextCharFormat();
+        const QColor base = c ? c->palette().color(QPalette::Base) : QColor();
+        const QColor over = f.background().color();
+        const double a = over.alphaF();
+        const QColor bg = QColor::fromRgbF(over.redF() * a + base.redF() * (1 - a),
+                                           over.greenF() * a + base.greenF() * (1 - a),
+                                           over.blueF() * a + base.blueF() * (1 - a));
+        const QColor fg = f.hasProperty(QTextFormat::ForegroundBrush) ? f.foreground().color()
+                                                                       : c->palette().color(QPalette::Text);
+        CHECK(f.hasProperty(QTextFormat::BackgroundBrush));
+        CHECK(contrast_ratio(fg, bg) >= 4.5);
+    }
 
     if (g_failures) std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     else std::printf("test_date_range_dialog: all checks passed\n");

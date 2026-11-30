@@ -190,8 +190,13 @@ void DateRangeDialog::fillMonths() {
 void DateRangeDialog::changed() {
     // The range on the calendar: every chosen day shaded, nothing else.
     calendar_->setDateTextFormat(QDate(), QTextCharFormat());
+    // A translucent highlight under the normal text colour: readable on light
+    // and dark themes alike (lighter() turned the band near-white on dark).
+    QColor band = palette().color(QPalette::Highlight);
+    band.setAlphaF(0.35);
     QTextCharFormat in;
-    in.setBackground(palette().highlight().color().lighter(170));
+    in.setBackground(band);
+    in.setForeground(calendar_->palette().color(QPalette::Text));
     for (QDate d = pick_.first(); d.isValid() && d <= pick_.last(); d = d.addDays(1))
         calendar_->setDateTextFormat(d, in);
     fillMonths();

@@ -73,6 +73,9 @@ private:
     // differs from what they hold: a new first sample, a renewal day changed in
     // Settings, or a month rolling over while the window is open.
     void rebuildPeriods();
+    // "Choose dates…" from either tab: the window, its live total, and on Show
+    // the range pushed to both tabs.
+    void chooseDates();
     void applyVisible(QSet<int> v);
 
     LiveClient* live_;

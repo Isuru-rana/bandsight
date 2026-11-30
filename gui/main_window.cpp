@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "main_window.h"
 
+#include "date_range_dialog.h"
+
 #include <QAction>
 #include <QCloseEvent>
 #include <QDateTime>
@@ -319,6 +321,8 @@ MainWindow::MainWindow(QString socket_path, QString db_path, QWidget* parent)
     Appearance::instance().load();
 
     connect(graph_, &GraphTab::seriesNeeded, this, &MainWindow::requestSeries);
+    connect(graph_, &GraphTab::chooseDatesRequested, this, &MainWindow::chooseDates);
+    connect(usage_, &UsageTab::chooseDatesRequested, this, &MainWindow::chooseDates);
 
     // The graph's combo is the single source of truth for the window; the Usage
     // screen asks it to change and is told the answer, so the two can never
@@ -487,7 +491,7 @@ void MainWindow::refreshFromHistory() {
         // the timeline selection when there is one.
         const auto [pf, pt] = ranged ? selection_span(period, sel_from_, sel_to_, now)
                                      : period_span(period, now);
-        const bool still = period.kind == Period::Kind::AllTime || !period.current;
+        const bool still = is_static(period, now);
         const QString issued = QStringLiteral("%1/%2/%3/%4")
                                    .arg(period_key(period)).arg(period.from).arg(sel_from_).arg(sel_to_);
         QMetaObject::invokeMethod(history_, [h = history_, now] { h->queryQuota(now); });
@@ -533,6 +537,28 @@ void MainWindow::refreshFromHistory() {
     // still waiting for its seed: once seeded the ring carries it, and a query
     // every ten seconds would fight the live frames for the same seconds.
     if (!is_live(w) || graph_->needsSeed()) requestSeries(period, visible_, now);
+}
+
+void MainWindow::chooseDates() {
+    const QDate today = QDate::currentDate();
+    const QDate first = first_ts_ > 0 ? QDateTime::fromSecsSinceEpoch(first_ts_).date() : today;
+    const Period now_on = graph_->period();
+    DateRangeDialog d(first, std::max(first, today), cycle_day_,
+                      now_on.kind == Period::Kind::Range ? std::optional<Period>(now_on) : std::nullopt,
+                      this);
+    // The total is the same stitched read as the headline, on the worker.
+    connect(&d, &DateRangeDialog::totalNeeded, this, [this](qint64 from, qint64 to, int token) {
+        if (!db_open_) return;
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        QMetaObject::invokeMethod(history_, [h = history_, from, to, now, token] {
+            h->queryRangeTotal(from, to, now, token);
+        });
+    });
+    connect(history_, &HistoryStore::rangeTotal, &d, &DateRangeDialog::setTotal);
+    if (d.exec() != QDialog::Accepted) return;
+    // Usage first, so the Graph's announcement finds the entry there.
+    usage_->setCustomPeriod(d.period());
+    graph_->setCustomPeriod(d.period());
 }
 
 void MainWindow::rebuildPeriods() {
