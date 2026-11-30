@@ -18,12 +18,21 @@ Period Period::rolling(Window w) {
     return p;
 }
 
+Period Period::range(qint64 from, qint64 to) {
+    Period p;
+    p.kind = Kind::Range;
+    p.from = from;
+    p.to = to;
+    return p;
+}
+
 QString period_key(const Period& p) {
     switch (p.kind) {
         case Period::Kind::Rolling: return QStringLiteral("w:%1").arg(int(p.window));
         case Period::Kind::Cycle:
             return p.current ? QStringLiteral("cycle:this") : QStringLiteral("cycle:%1").arg(p.from);
         case Period::Kind::AllTime: return QStringLiteral("all");
+        case Period::Kind::Range: return QStringLiteral("range:%1:%2").arg(p.from).arg(p.to);
     }
     return QString();
 }
@@ -32,13 +41,15 @@ QString period_label(const Period& p) {
     switch (p.kind) {
         case Period::Kind::Rolling: return window_label(p.window);
         case Period::Kind::AllTime: return QCoreApplication::translate("Period", "All time");
-        case Period::Kind::Cycle: break;
+        case Period::Kind::Cycle:
+        case Period::Kind::Range: break;
     }
     if (p.current) return QCoreApplication::translate("Period", "This month");
     // QDate::toString with a format is English in Qt 6, whatever the locale.
     const QDate first = QDateTime::fromSecsSinceEpoch(p.from).date();
     const QDate last = QDateTime::fromSecsSinceEpoch(p.to).date().addDays(-1);
-    if (first.day() == 1) return first.toString(QStringLiteral("MMMM yyyy"));
+    if (p.kind == Period::Kind::Cycle && first.day() == 1)
+        return first.toString(QStringLiteral("MMMM yyyy"));
     const QString dash = QStringLiteral(" – ");
     if (first.year() == last.year())
         return first.toString(QStringLiteral("d MMM")) + dash + last.toString(QStringLiteral("d MMM yyyy"));
@@ -49,9 +60,19 @@ bool is_live(const Period& p) { return p.kind == Period::Kind::Rolling && is_liv
 
 bool is_fixed(const Period& p) { return p.kind != Period::Kind::Rolling; }
 
+bool is_static(const Period& p, qint64 now) {
+    switch (p.kind) {
+        case Period::Kind::Rolling: return false;
+        case Period::Kind::AllTime: return true;
+        case Period::Kind::Cycle: return !p.current;
+        case Period::Kind::Range: return p.to <= now;
+    }
+    return false;
+}
+
 QVector<Period> fixed_periods(qint64 first_ts, qint64 now, int cycle_day) {
     QVector<Period> out;
-    core::Cycle c = core::cycle_for(now, cycle_day);
+    const core::Cycle c = core::cycle_for(now, cycle_day);
     Period p;
     p.kind = Period::Kind::Cycle;
     p.from = c.start;
@@ -61,18 +82,7 @@ QVector<Period> fixed_periods(qint64 first_ts, qint64 now, int cycle_day) {
 
     Period all;
     all.kind = Period::Kind::AllTime;
-    all.from = c.start;
-    if (first_ts > 0) {
-        while (c.start > first_ts) {
-            c = core::cycle_for(c.start - 1, cycle_day);
-            Period past;
-            past.kind = Period::Kind::Cycle;
-            past.from = c.start;
-            past.to = c.end;
-            out.push_back(past);
-        }
-        all.from = bandsight::bucket_start(first_ts, 86400);
-    }
+    all.from = first_ts > 0 ? bandsight::bucket_start(first_ts, 86400) : c.start;
     out.push_back(all);
     return out;
 }
@@ -81,6 +91,9 @@ int period_graph_res(const Period& p, qint64 now) {
     switch (p.kind) {
         case Period::Kind::Rolling: return window_spec(p.window).res;
         case Period::Kind::AllTime: return 86400;
+        case Period::Kind::Range:
+            if (p.to - p.from > 62LL * 86400) return 86400;
+            break;
         case Period::Kind::Cycle: break;
     }
     return core::tier_for(core::Table::Iface, p.from, now) <= 3600 ? 3600 : 86400;
@@ -90,6 +103,7 @@ std::pair<qint64, qint64> period_span(const Period& p, qint64 now) {
     switch (p.kind) {
         case Period::Kind::Rolling: return {now - window_spec(p.window).range_s, now};
         case Period::Kind::AllTime: return {p.from, now};
+        case Period::Kind::Range: return {p.from, std::min(p.to - 1, now)};
         case Period::Kind::Cycle: break;
     }
     return {p.from, p.current ? now : p.to - 1};
