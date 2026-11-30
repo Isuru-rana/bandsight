@@ -16,6 +16,7 @@
 #include "history_store.h"
 #include "json_frame.h"
 #include "period.h"
+#include "range_pick.h"
 #include "host_class.h"
 #include "quota.h"
 #include "store.h"
@@ -166,6 +167,60 @@ void periods() {
     CHECK(none.size() == 2 && none[1].from == midnight(2026, 11, 1));
 }
 
+// The Choose dates window's rules, without the window: what a click selects
+// in each view, the quick picks, and what cannot be picked.
+void range_pick() {
+    const QDate first(2026, 7, 31), today(2026, 11, 26);
+    auto is = [](const RangePick& r, QDate a, QDate b) { return r.first() == a && r.last() == b; };
+
+    RangePick r(first, today);
+    CHECK(!r.first().isValid());
+    r.click(QDate(2026, 10, 5), PickUnit::Day);
+    CHECK(is(r, QDate(2026, 10, 5), QDate(2026, 10, 5)) && r.days() == 1);
+    r.click(QDate(2026, 11, 18), PickUnit::Day);
+    CHECK(is(r, QDate(2026, 10, 5), QDate(2026, 11, 18)) && r.days() == 45);
+    CHECK(r.period() == Period::range(midnight(2026, 10, 5), midnight(2026, 11, 19)));
+    r.click(QDate(2026, 11, 1), PickUnit::Day);   // third click starts over
+    CHECK(is(r, QDate(2026, 11, 1), QDate(2026, 11, 1)));
+
+    RangePick back(first, today);                 // reversed clicks
+    back.click(QDate(2026, 11, 18), PickUnit::Day);
+    back.click(QDate(2026, 10, 5), PickUnit::Day);
+    CHECK(is(back, QDate(2026, 10, 5), QDate(2026, 11, 18)));
+
+    RangePick m(first, today);
+    m.click(QDate(2026, 9, 15), PickUnit::Month);
+    m.click(QDate(2026, 11, 2), PickUnit::Month);
+    CHECK(is(m, QDate(2026, 9, 1), QDate(2026, 11, 26)));   // clamped to today
+    RangePick jul(first, today);
+    jul.click(QDate(2026, 7, 1), PickUnit::Month);
+    CHECK(is(jul, QDate(2026, 7, 31), QDate(2026, 7, 31)));  // clamped to the first data
+    RangePick y(first, today);
+    y.click(QDate(2026, 3, 3), PickUnit::Year);
+    CHECK(is(y, first, today));
+
+    CHECK(!r.enabled(QDate(2026, 7, 30), PickUnit::Day) && r.enabled(QDate(2026, 7, 31), PickUnit::Day));
+    CHECK(r.enabled(QDate(2026, 7, 1), PickUnit::Month) && !r.enabled(QDate(2026, 6, 1), PickUnit::Month));
+    CHECK(!r.enabled(QDate(2026, 11, 27), PickUnit::Day) && !r.enabled(QDate(2026, 12, 1), PickUnit::Month));
+    CHECK(!r.enabled(QDate(2025, 1, 1), PickUnit::Year) && r.enabled(QDate(2026, 1, 1), PickUnit::Year));
+
+    RangePick q(first, today);
+    q.quick(QuickPick::LastMonth, 1);
+    CHECK(is(q, QDate(2026, 10, 1), QDate(2026, 10, 31)));
+    q.quick(QuickPick::Last3Months, 1);
+    CHECK(is(q, QDate(2026, 9, 1), QDate(2026, 11, 26)));
+    q.quick(QuickPick::ThisMonth, 5);
+    CHECK(is(q, QDate(2026, 11, 5), QDate(2026, 11, 26)));
+    q.quick(QuickPick::ThisYear, 1);
+    CHECK(is(q, first, today));
+    q.quick(QuickPick::AllTime, 1);
+    CHECK(is(q, first, today));
+    q.set(QDate(2026, 8, 1), QDate(2026, 8, 31));
+    CHECK(is(q, QDate(2026, 8, 1), QDate(2026, 8, 31)));
+    q.click(QDate(2026, 9, 3), PickUnit::Day);    // after set, a click starts over
+    CHECK(is(q, QDate(2026, 9, 3), QDate(2026, 9, 3)));
+}
+
 void frames() {
     // Two frames and a partial third in one read.
     QByteArray buf;
@@ -257,6 +312,7 @@ int main(int argc, char** argv) {
 
     cycles();
     periods();
+    range_pick();
     frames();
     zones();
     if (have_tz) {
