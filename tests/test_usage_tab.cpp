@@ -88,7 +88,9 @@ void periods(UsageTab& tab) {
     CHECK(combo->currentText() == period_label(r1) && tab.selectedPeriod() == r1 && asked == 0);
 
     // Choose dates asks for the window and leaves the selection alone.
-    combo->setCurrentIndex(combo->count() - 1);
+    combo->setCurrentIndex(combo->count() - 1);   // wheel or arrow key: nothing opens
+    CHECK(choose == 0 && asked == 0 && tab.selectedPeriod() == r1);
+    emit combo->activated(combo->count() - 1);     // picked from the popup
     CHECK(choose == 1 && asked == 0 && tab.selectedPeriod() == r1);
 
     combo->setCurrentIndex(combo->findText(QStringLiteral("All time")));

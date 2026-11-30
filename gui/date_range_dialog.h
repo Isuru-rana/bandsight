@@ -55,7 +55,8 @@ private:
     QDate today_;
     QDate first_data_;
     int month_year_;                // the year the Months view shows
-    int token_ = 0;
+    int token_ = 0;                 // from one counter for every window: see changed()
+    bool opened_ = false;
     std::optional<quint64> total_;
     bool total_ok_ = true;
 

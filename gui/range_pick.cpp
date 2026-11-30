@@ -43,6 +43,10 @@ bool RangePick::enabled(QDate d, PickUnit u) const {
 }
 
 void RangePick::apply(QDate a, QDate b) {
+    if (std::max(a, b) < min_ || std::min(a, b) > max_) {   // no data in it: nothing
+        first_ = last_ = QDate();
+        return;
+    }
     first_ = std::max(std::min(a, b), min_);
     last_ = std::min(std::max(a, b), max_);
 }

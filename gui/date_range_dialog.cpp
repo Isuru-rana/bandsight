@@ -210,16 +210,21 @@ void DateRangeDialog::changed() {
     total_.reset();
     total_ok_ = true;
     summary_->setText(summary());
-    ++token_;
+    // One counter for every window: a total still queued for a closed window
+    // must never match a token of the next one.
+    static int next_token = 0;
+    token_ = ++next_token;
     const Period p = pick_.period();
     // Connections are made after construction; the opening request waits for
     // the event loop so it reaches them.
-    if (token_ == 1)
+    if (!opened_) {
+        opened_ = true;
         QTimer::singleShot(0, this, [this, p, t = token_] {
             if (t == token_) emit totalNeeded(p.from, p.to, t);
         });
-    else
+    } else {
         emit totalNeeded(p.from, p.to, token_);
+    }
 }
 
 void DateRangeDialog::setTotal(int token, quint64 bytes, bool ok) {

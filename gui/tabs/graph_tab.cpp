@@ -34,6 +34,9 @@ GraphTab::GraphTab(QWidget* parent)
     last_period_ = period();
     needs_seed_ = is_live(last_period_);
     connect(combo_, &QComboBox::currentIndexChanged, this, &GraphTab::onComboChanged);
+    connect(combo_, &QComboBox::activated, this, [this](int i) {
+        if (combo_->itemData(i).toString() == QLatin1String(kChooseKey)) emit chooseDatesRequested();
+    });
     refresh();
 }
 
@@ -43,12 +46,10 @@ Period GraphTab::period() const {
 
 void GraphTab::onComboChanged() {
     if (combo_->currentData().toString() == QLatin1String(kChooseKey)) {
-        // Not a period: put the selection back, then ask for the window.
-        {
-            const QSignalBlocker block(combo_);
-            combo_->setCurrentIndex(combo_->findData(period_key(last_period_)));
-        }
-        emit chooseDatesRequested();
+        // Not a period: put the selection back. Only a pick from the popup
+        // (activated) opens the window; the wheel or an arrow key does not.
+        const QSignalBlocker block(combo_);
+        combo_->setCurrentIndex(combo_->findData(period_key(last_period_)));
         return;
     }
     refresh();

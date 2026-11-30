@@ -75,6 +75,19 @@ int main(int argc, char** argv) {
     CHECK(tile(d, QStringLiteral("Jun")) && !tile(d, QStringLiteral("Jun"))->isEnabled());
     CHECK(tile(d, QStringLiteral("Jul")) && tile(d, QStringLiteral("Jul"))->isEnabled());
 
+    // A second window never reuses the first one's tokens, so a late total
+    // for the closed window cannot land in the new one.
+    {
+        DateRangeDialog other(QDate(2026, 7, 31), QDate(2026, 11, 26), 1, std::nullopt, nullptr);
+        int other_token = -1;
+        QObject::connect(&other, &DateRangeDialog::totalNeeded,
+                         [&](qint64, qint64, int tok) { other_token = tok; });
+        other.pickDay(QDate(2026, 11, 2));
+        CHECK(other_token > token);
+        other.setTotal(token, 1, true);   // the first window's last request
+        CHECK(other.summary().endsWith(QString::fromUtf8("\u2026")));
+    }
+
     // Cancel leaves no result.
     d.reject();
     CHECK(d.result() == QDialog::Rejected);

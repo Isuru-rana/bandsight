@@ -132,15 +132,17 @@ UsageTab::UsageTab(QWidget* parent)
     shown_key_ = periods_->currentData().toString();
     connect(periods_, &QComboBox::currentIndexChanged, this, [this] {
         if (periods_->currentData().toString() == QLatin1String(kChooseKey)) {
-            {
-                const QSignalBlocker block(periods_);
-                periods_->setCurrentIndex(periods_->findData(shown_key_));
-            }
-            emit chooseDatesRequested();
+            // Put the selection back; only a pick from the popup opens the window.
+            const QSignalBlocker block(periods_);
+            periods_->setCurrentIndex(periods_->findData(shown_key_));
             return;
         }
         shown_key_ = periods_->currentData().toString();
         emit periodChangeRequested(selectedPeriod());
+    });
+
+    connect(periods_, &QComboBox::activated, this, [this](int i) {
+        if (periods_->itemData(i).toString() == QLatin1String(kChooseKey)) emit chooseDatesRequested();
     });
 
     auto* header = new QHBoxLayout;

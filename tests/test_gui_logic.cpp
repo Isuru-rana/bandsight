@@ -219,6 +219,15 @@ void range_pick() {
     CHECK(is(q, QDate(2026, 8, 1), QDate(2026, 8, 31)));
     q.click(QDate(2026, 9, 3), PickUnit::Day);    // after set, a click starts over
     CHECK(is(q, QDate(2026, 9, 3), QDate(2026, 9, 3)));
+
+    // A quick pick with no data in it selects nothing, never a backwards range:
+    // data from 20 Nov, and last month is October.
+    RangePick fresh(QDate(2026, 11, 20), today);
+    fresh.quick(QuickPick::LastMonth, 1);
+    CHECK(!fresh.first().isValid() && fresh.days() == 0);
+    RangePick none(today, today);   // no data yet: bounded to today
+    none.quick(QuickPick::LastMonth, 1);
+    CHECK(!none.first().isValid());
 }
 
 void frames() {

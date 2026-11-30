@@ -59,8 +59,11 @@ void graph_periods() {
     CHECK(combo && combo->count() == 14);
     CHECK(combo && combo->itemText(combo->count() - 1) == QString::fromUtf8("Choose dates\u2026"));
 
-    // Choose dates asks for the window and changes nothing itself.
+    // Choose dates asks for the window and changes nothing itself. Landing on
+    // it by the wheel or an arrow key (no popup) changes nothing and opens nothing.
     if (combo) combo->setCurrentIndex(combo->count() - 1);
+    CHECK(choose == 0 && changed == 0 && g.period() == Period::rolling(Window::FiveMin));
+    if (combo) emit combo->activated(combo->count() - 1);
     CHECK(choose == 1 && changed == 0 && g.period() == Period::rolling(Window::FiveMin));
 
     // The chosen range becomes one entry, selected, drawn on its own axis.
