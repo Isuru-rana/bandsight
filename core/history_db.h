@@ -182,11 +182,16 @@ public:
     // [from, to] is inclusive, like the range reads; `now` picks the tiers and
     // is the live minute for the host and type rows. Results merge per
     // interface name, application, (app, host) pair and (proto, port).
+    // `finest` is the finest tier an interface or application read may use: 60
+    // where the answer must match quota(), which reads minute rows, even for a
+    // period that began within the last hour.
     std::optional<std::vector<IfaceTotal>> iface_totals_stitched(std::int64_t from,
                                                                  std::int64_t to,
-                                                                 std::int64_t now);
+                                                                 std::int64_t now,
+        int finest = 1);
     std::optional<std::vector<AppTotal>> app_totals_stitched(std::int64_t from, std::int64_t to,
-                                                             std::int64_t now);
+                                                             std::int64_t now,
+        int finest = 1);
     HostPairs host_pairs_stitched(std::int64_t from, std::int64_t to, std::int64_t now);
     TypeTotals type_totals_stitched(std::int64_t from, std::int64_t to, std::int64_t now);
 
@@ -200,11 +205,14 @@ public:
                                              const std::vector<int>& ifaces, bool* ok = nullptr);
 
     // Where table t's rows at tier res in [from, to] end: the bucket after the
-    // newest one, or `from` when there are none.
-    std::int64_t tier_end(Table t, int res, std::int64_t from, std::int64_t to);
+    // newest one, or `from` when there are none. nullopt when the read failed,
+    // which is not the same: taken for "no rows" it would send the period to a
+    // finer tier that may already be pruned.
+    std::optional<std::int64_t> tier_end(Table t, int res, std::int64_t from, std::int64_t to);
 
     // The oldest interface row of any tier; nullopt when there is none (a new
-    // install) or the read failed.
+    // install) or the read failed. Rows dated before 2020 were written before
+    // the machine's clock was set and are not counted.
     std::optional<std::int64_t> first_sample_ts();
 
     // The cycle containing now (from config cycle_start_day), the cap (config
@@ -222,8 +230,9 @@ private:
         std::int64_t from = 0;
         std::int64_t to = 0;
     };
-    std::vector<TierSpan> tier_spans(Table t, std::int64_t from, std::int64_t to,
-                                     std::int64_t now);
+    // nullopt when a read failed (last_query_error() says why).
+    std::optional<std::vector<TierSpan>> tier_spans(Table t, std::int64_t from, std::int64_t to,
+                                                    std::int64_t now, int finest = 1);
 
     std::uint64_t sum_over(int res, std::int64_t from, std::int64_t to, std::uint64_t& tx_out);
     void fail();   // records SQLite's message for last_query_error()

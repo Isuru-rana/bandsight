@@ -310,7 +310,11 @@ HostPairs HistoryDb::host_pairs(std::int64_t from, std::int64_t to, std::int64_t
 
     // Recording begins when a v3 daemon is installed; app history is older.
     {
-        Stmt probe(db_, "SELECT MIN(ts) FROM app_host_samples");
+        // Per tier, so each MIN() is one primary-key seek.
+        Stmt probe(db_, "SELECT MIN(t) FROM ("
+                        "  SELECT MIN(ts) AS t FROM app_host_samples WHERE res=60"
+                        "  UNION ALL SELECT MIN(ts) AS t FROM app_host_samples WHERE res=3600"
+                        "  UNION ALL SELECT MIN(ts) AS t FROM app_host_samples WHERE res=86400)");
         if (probe.step() && !probe.null(0)) {
             const std::int64_t first = probe.i64(0);
             if (first > start) r.since = first;
@@ -412,15 +416,18 @@ const char* table_name(Table t) {
 
 }  // namespace
 
-std::int64_t HistoryDb::tier_end(Table t, int res, std::int64_t from, std::int64_t to) {
+std::optional<std::int64_t> HistoryDb::tier_end(Table t, int res, std::int64_t from, std::int64_t to) {
     std::string sql = "SELECT MAX(ts) FROM ";
     sql += table_name(t);
     sql += " WHERE res=? AND ts>=? AND ts<=?";
     Stmt q(db_, sql);
     q.bind(res).bind(from).bind(to);
-    if (q.step() && !q.null(0)) return bandsight::bucket_next(q.i64(0), res);
-    if (!q.done()) fail();
-    return from;
+    const bool row = q.step();
+    if (!row) {   // MAX() always answers one row, so this is a failure
+        fail();
+        return std::nullopt;
+    }
+    return q.null(0) ? from : bandsight::bucket_next(q.i64(0), res);
 }
 
 std::optional<std::int64_t> HistoryDb::first_sample_ts() {
@@ -428,10 +435,11 @@ std::optional<std::int64_t> HistoryDb::first_sample_ts() {
     // Per tier, so each MIN() is one primary-key seek.
     Stmt q(db_,
         "SELECT MIN(t) FROM ("
-        "  SELECT MIN(ts) AS t FROM iface_samples WHERE res=1"
-        "  UNION ALL SELECT MIN(ts) AS t FROM iface_samples WHERE res=60"
-        "  UNION ALL SELECT MIN(ts) AS t FROM iface_samples WHERE res=3600"
-        "  UNION ALL SELECT MIN(ts) AS t FROM iface_samples WHERE res=86400)");
+        "  SELECT MIN(ts) AS t FROM iface_samples WHERE res=1 AND ts>=?1"
+        "  UNION ALL SELECT MIN(ts) AS t FROM iface_samples WHERE res=60 AND ts>=?1"
+        "  UNION ALL SELECT MIN(ts) AS t FROM iface_samples WHERE res=3600 AND ts>=?1"
+        "  UNION ALL SELECT MIN(ts) AS t FROM iface_samples WHERE res=86400 AND ts>=?1)");
+    q.bind(1'577'836'800);   // 2020-01-01: older rows predate a set clock
     if (q.step() && !q.null(0)) return q.i64(0);
     if (!q.done()) fail();
     return std::nullopt;
@@ -440,11 +448,16 @@ std::optional<std::int64_t> HistoryDb::first_sample_ts() {
 std::vector<SeriesPoint> HistoryDb::series_stitched(int res, std::int64_t start, std::int64_t to,
                                                     const std::vector<int>& ifaces, bool* ok) {
     bool good = true;
-    std::int64_t cur = tier_end(Table::Iface, res, start, to);
+    if (ok) *ok = false;
+    const auto first_end = tier_end(Table::Iface, res, start, to);
+    if (!first_end) return {};
+    std::int64_t cur = *first_end;
     std::vector<SeriesPoint> out = series(res, start, cur, ifaces, &good);
     for (const int r : {3600, 60}) {   // coarsest first, each from where the last ends
         if (r >= res) continue;
-        const std::int64_t end = tier_end(Table::Iface, r, cur, to);
+        const auto tier = tier_end(Table::Iface, r, cur, to);
+        if (!tier) return {};
+        const std::int64_t end = *tier;
         if (end <= cur) continue;
         bool part = true;
         for (const SeriesPoint& p : series(r, cur, end, ifaces, &part)) {
@@ -460,16 +473,18 @@ std::vector<SeriesPoint> HistoryDb::series_stitched(int res, std::int64_t start,
     return out;
 }
 
-std::vector<HistoryDb::TierSpan> HistoryDb::tier_spans(Table t, std::int64_t from,
-                                                       std::int64_t to, std::int64_t now) {
-    const int res = tier_for(t, from, now);
+std::optional<std::vector<HistoryDb::TierSpan>> HistoryDb::tier_spans(
+    Table t, std::int64_t from, std::int64_t to, std::int64_t now, int finest) {
+    const int res = std::max(tier_for(t, from, now), finest);
     const std::int64_t start = bandsight::bucket_start(from, res);
-    if (res == 1) return {{1, start, to}};   // per-second rows are written live
+    if (res == 1) return std::vector<TierSpan>{{1, start, to}};   // per-second rows are written live
     std::vector<TierSpan> spans;
     std::int64_t cur = start;
     for (const int r : {86400, 3600}) {      // coarsest first
         if (r > res) continue;
-        const std::int64_t end = tier_end(t, r, cur, to);
+        const auto tier = tier_end(t, r, cur, to);
+        if (!tier) return std::nullopt;
+        const std::int64_t end = *tier;
         if (end > cur) {
             spans.push_back({r, cur, end - 1});
             cur = end;
@@ -481,9 +496,12 @@ std::vector<HistoryDb::TierSpan> HistoryDb::tier_spans(Table t, std::int64_t fro
 
 std::optional<std::vector<IfaceTotal>> HistoryDb::iface_totals_stitched(std::int64_t from,
                                                                         std::int64_t to,
-                                                                        std::int64_t now) {
+                                                                        std::int64_t now,
+    int finest) {
     std::optional<std::vector<IfaceTotal>> out;
-    for (const TierSpan& sp : tier_spans(Table::Iface, from, to, now)) {
+    const auto spans = tier_spans(Table::Iface, from, to, now, finest);
+    if (!spans) return std::nullopt;
+    for (const TierSpan& sp : *spans) {
         auto part = iface_totals(sp.from, sp.to, sp.res);
         if (!part) return std::nullopt;
         if (!out) {
@@ -511,10 +529,12 @@ std::optional<std::vector<IfaceTotal>> HistoryDb::iface_totals_stitched(std::int
 
 std::optional<std::vector<AppTotal>> HistoryDb::app_totals_stitched(std::int64_t from,
                                                                     std::int64_t to,
-                                                                    std::int64_t now) {
+                                                                    std::int64_t now,
+    int finest) {
     std::optional<std::vector<AppTotal>> out;
-    const auto spans = tier_spans(Table::App, from, to, now);
-    for (const TierSpan& sp : spans) {
+    const auto spans = tier_spans(Table::App, from, to, now, finest);
+    if (!spans) return std::nullopt;
+    for (const TierSpan& sp : *spans) {
         auto part = app_totals(sp.from, sp.to, sp.res);
         if (!part) return std::nullopt;
         if (!out) {
@@ -532,7 +552,7 @@ std::optional<std::vector<AppTotal>> HistoryDb::app_totals_stitched(std::int64_t
             }
         }
     }
-    if (out && spans.size() > 1)
+    if (out && spans->size() > 1)
         std::stable_sort(out->begin(), out->end(), [](const AppTotal& a, const AppTotal& b) {
             return a.rx + a.tx > b.rx + b.tx;
         });
@@ -543,7 +563,19 @@ HostPairs HistoryDb::host_pairs_stitched(std::int64_t from, std::int64_t to, std
     HostPairs out;
     bool first = true;
     std::string err;
-    for (const TierSpan& sp : tier_spans(Table::Host, from, to, now)) {
+    const auto spans = tier_spans(Table::Host, from, to, now);
+    if (!spans) {
+        // A failed read, or a database too old to have the table: the plain
+        // read tells which.
+        err = query_error_;
+        out = host_pairs_range(from, to, 60, now);
+        if (!out.collected) return out;
+        out.pairs.clear();
+        out.ok = false;
+        query_error_ = err;
+        return out;
+    }
+    for (const TierSpan& sp : *spans) {
         HostPairs part = host_pairs_range(sp.from, sp.to, sp.res, now);
         if (!part.ok && err.empty()) err = query_error_;
         if (first) {
@@ -576,7 +608,19 @@ TypeTotals HistoryDb::type_totals_stitched(std::int64_t from, std::int64_t to, s
     TypeTotals out;
     bool first = true;
     std::string err;
-    for (const TierSpan& sp : tier_spans(Table::Type, from, to, now)) {
+    const auto spans = tier_spans(Table::Type, from, to, now);
+    if (!spans) {
+        // A failed read, or a database too old to have the table: the plain
+        // read tells which.
+        err = query_error_;
+        out = type_totals_range(from, to, 60, now);
+        if (!out.collected) return out;
+        out.totals.clear();
+        out.ok = false;
+        query_error_ = err;
+        return out;
+    }
+    for (const TierSpan& sp : *spans) {
         TypeTotals part = type_totals_range(sp.from, sp.to, sp.res, now);
         if (!part.ok && err.empty()) err = query_error_;
         if (first) {

@@ -11,6 +11,7 @@
 #include <ctime>
 
 #include "check.h"
+#include "combo_input.h"
 #include "period.h"
 #include "tabs/usage_tab.h"
 #include "widgets/card.h"
@@ -88,9 +89,11 @@ void periods(UsageTab& tab) {
     CHECK(combo->currentText() == period_label(r1) && tab.selectedPeriod() == r1 && asked == 0);
 
     // Choose dates asks for the window and leaves the selection alone.
-    combo->setCurrentIndex(combo->count() - 1);   // wheel or arrow key: nothing opens
+    tab.show();
+    wheel_down(combo);             // past the last period: nothing opens
+    press(combo, Qt::Key_Down);
     CHECK(choose == 0 && asked == 0 && tab.selectedPeriod() == r1);
-    emit combo->activated(combo->count() - 1);     // picked from the popup
+    pick_last(combo);              // picked from the list
     CHECK(choose == 1 && asked == 0 && tab.selectedPeriod() == r1);
 
     combo->setCurrentIndex(combo->findText(QStringLiteral("All time")));

@@ -3,6 +3,27 @@
 What each release added, changed, fixed and removed. The section for a version
 is also the text of its [GitHub release](https://github.com/Isuru-rana/bandsight/releases).
 
+## [0.7.1] - 2026-12-12
+
+### Changed
+- Choose dates: a one-day range shows one date
+- Choose dates: quick clicks read the total once, not once per click
+- Choose dates: year arrows greyed out when there is no other year
+
+### Fixed
+- Choose dates: days without data not greyed out
+- Choose dates: calendar staying on the old month after a quick pick
+- "Choose dates…" picked from the list did not open the window
+- "This month" above the data cap bar during the first hour of a billing cycle
+- A past range that failed to load stayed empty until picked again
+- Totals of the previous period shown under the new name when switching fast
+- A failed graph read drawn as an idle network
+- A chosen range ending today missing its last minutes after midnight
+- Choose dates total stuck on "…" while the database is not open
+- Choose dates offering only today when opened right after start
+- Failed reads under-counting a past period without an error
+- Rows dated 1970 (clock not set yet) taken as the first data
+
 ## [0.7.0] - 2026-11-30
 
 ### Added

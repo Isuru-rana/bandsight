@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.25)
-project(bandsight LANGUAGES CXX C VERSION 0.7.0)
+project(bandsight LANGUAGES CXX C VERSION 0.7.1)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -353,7 +353,7 @@ if(BANDSIGHT_BUILD_TESTS)
     # The GUI's own sources minus main(), so the tests drive the real widgets.
     get_target_property(_gui_sources bandsight SOURCES)
     list(REMOVE_ITEM _gui_sources gui/main.cpp)
-    foreach(_t usage_tab settings traffic_chart date_range_dialog)
+    foreach(_t usage_tab settings traffic_chart date_range_dialog main_window)
       add_executable(test_${_t} tests/test_${_t}.cpp ${_gui_sources})
       set_target_properties(test_${_t} PROPERTIES AUTOMOC ON AUTORCC ON)
       target_include_directories(test_${_t} PRIVATE
@@ -363,9 +363,10 @@ if(BANDSIGHT_BUILD_TESTS)
       add_dependencies(test_${_t} bandsight_git_commit)
       add_test(NAME ${_t} COMMAND test_${_t})
     endforeach()
+    target_link_libraries(test_main_window PRIVATE bandsight_core)   # writes a real database
     target_compile_definitions(test_settings PRIVATE
         BANDSIGHT_TEST_PROJECT_VERSION="${PROJECT_VERSION}")
-    set_tests_properties(usage_tab settings traffic_chart date_range_dialog theme PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(usage_tab settings traffic_chart date_range_dialog main_window theme PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   endif()
 endif()
 

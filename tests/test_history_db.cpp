@@ -309,6 +309,69 @@ void stitched(const std::string& dir) {
         CHECK(ok && sum == p.quota(now).used);
     }
 
+    // Interfaces and applications merged across daily, hourly and minute rows
+    // are the same rows the minute tier alone gives, in the same order.
+    {
+        const auto ifs = p.iface_totals_stitched(all_from, now, later);
+        const auto ifs_plain = f.iface_totals(all_from, now, 60);
+        CHECK(ifs && ifs_plain && ifs->size() == ifs_plain->size());
+        if (ifs && ifs_plain && ifs->size() == ifs_plain->size())
+            for (std::size_t i = 0; i < ifs->size(); ++i)
+                CHECK((*ifs)[i].name == (*ifs_plain)[i].name && (*ifs)[i].rx == (*ifs_plain)[i].rx &&
+                      (*ifs)[i].tx == (*ifs_plain)[i].tx && (*ifs)[i].ids == (*ifs_plain)[i].ids);
+        const auto as = p.app_totals_stitched(all_from, now, later);
+        const auto as_plain = f.app_totals(all_from, now, 60);
+        CHECK(as && as_plain && as->size() == as_plain->size());
+        if (as && as_plain && as->size() == as_plain->size())
+            for (std::size_t i = 0; i < as->size(); ++i)
+                CHECK((*as)[i].id == (*as_plain)[i].id && (*as)[i].rx == (*as_plain)[i].rx);
+    }
+
+    // In the first hour of a billing cycle "This month" must still read the
+    // minute rows the quota bar reads, not the live per-second ones.
+    {
+        const auto live = f.iface_totals_stitched(now - 600, now, now);
+        const auto minutes = f.iface_totals_stitched(now - 600, now, now, 60);
+        CHECK(measured(minutes) == measured(f.iface_totals(bandsight::bucket_start(now - 600, 60), now, 60)));
+        CHECK(measured(live) > measured(minutes));   // the current minute, 10 s ago
+    }
+
+    // A read that fails says so: it must not pass for "this tier has no rows",
+    // which would read a pruned tier instead and under-count.
+    {
+        core::HistoryDb closed;
+        CHECK(!closed.tier_end(Table::Iface, 86400, all_from, now));
+        const std::string bad = dir + "/bad.db";
+        std::filesystem::copy_file(pruned, bad);
+        sqlite3* raw = nullptr;
+        sqlite3_open(bad.c_str(), &raw);
+        sqlite3_exec(raw, "DROP TABLE type_samples", nullptr, nullptr, nullptr);
+        core::HistoryDb b;
+        CHECK(b.open(bad));
+        const auto old_daemon = b.type_totals_stitched(all_from, now, later);
+        CHECK(!old_daemon.collected && old_daemon.ok);          // no table: an old daemon
+        sqlite3_exec(raw, "CREATE TABLE type_samples(x)", nullptr, nullptr, nullptr);
+        const auto broken = b.type_totals_stitched(all_from, now, later);
+        CHECK(broken.collected && !broken.ok && broken.totals.empty());
+        CHECK(!b.last_query_error().empty());
+        sqlite3_close(raw);
+    }
+
+    // A row written before the clock was set (1970) is not the first data.
+    {
+        const std::string skew = dir + "/skew.db";
+        std::filesystem::copy_file(pruned, skew);
+        sqlite3* raw = nullptr;
+        sqlite3_open(skew.c_str(), &raw);
+        sqlite3_exec(raw, "INSERT INTO iface_samples(res, ts, iface_id, rx, tx) VALUES(86400, 0, 2, 1, 1)",
+                     nullptr, nullptr, nullptr);
+        CHECK(sqlite3_changes(raw) == 1);
+        sqlite3_close(raw);
+        core::HistoryDb k;
+        CHECK(k.open(skew));
+        CHECK(k.first_sample_ts() == first);
+    }
+
     // Where each tier's data ends: the day after its newest closed day, or the
     // start when it has none.
     CHECK(p.tier_end(Table::Iface, 86400, all_from, now) == bandsight::bucket_start(now, 86400));

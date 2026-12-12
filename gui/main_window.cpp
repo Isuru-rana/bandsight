@@ -243,16 +243,26 @@ MainWindow::MainWindow(QString socket_path, QString db_path, QWidget* parent)
     // A billing cycle's or all time's series: the same count, the same rule
     // (HistoryStore::queryPeriodSeries also answers on every path).
     connect(history_, &HistoryStore::periodSeries, this,
-            [this](Period p, QVector<SeriesPoint> pts) {
+            [this](Period p, QVector<SeriesPoint> pts, bool ok) {
+                if (!ok) fixed_issued_.clear();   // ask again at the next refresh
                 if (--pending_series_ > 0) return;
                 graph_->onSeries(p, std::move(pts));
             });
+    connect(history_, &HistoryStore::totalsBegin, this, [this](int round) {
+        arriving_round_ = round;
+        if (!totalsCurrent()) usage_->dropRefresh();
+    });
+    connect(history_, &HistoryStore::totalsEnd, this, [this](int round, bool ok) {
+        // A past period is asked for once; a failed read does not count.
+        if (!ok && round == totals_round_) fixed_issued_.clear();
+    });
     connect(history_, &HistoryStore::firstSample, this, [this](qint64 ts) {
         first_ts_ = ts;
         rebuildPeriods();
     });
     connect(history_, &HistoryStore::ifaceTotals, this,
             [this](const QVector<IfaceTotal>& totals) {
+                if (!totalsCurrent()) return;
                 ifaces_->model()->setPeriodLabel(period_label(totals_period_));
                 ifaces_->model()->setPresent(present_interfaces());
                 ifaces_->setTotals(totals);
@@ -281,10 +291,11 @@ MainWindow::MainWindow(QString socket_path, QString db_path, QWidget* parent)
     connect(history_, &HistoryStore::quota, tray_, &TrayIcon::onQuota);
     connect(history_, &HistoryStore::appTotals, this,
             [this](const QVector<AppTotal>& totals, bool ok) {
-                usage_->setTotals(totals, ok);
+                if (totalsCurrent()) usage_->setTotals(totals, ok);
             });
     connect(history_, &HistoryStore::hostPairs, this,
             [this](const QVector<AppHostTotal>& pairs, bool collected, qint64 since) {
+                if (!totalsCurrent()) return;
                 usage_->setHostPairs(pairs, collected, since);
                 // The graph card's WAN/LAN bars cover the whole window, like the
                 // chart above them; a Usage timeline selection narrows these
@@ -292,7 +303,10 @@ MainWindow::MainWindow(QString socket_path, QString db_path, QWidget* parent)
                 if (!(sel_to_ > sel_from_)) graph_->setHostPairs(pairs, collected);
             });
 
-    connect(history_, &HistoryStore::typeTotals, usage_, &UsageTab::setTypeTotals);
+    connect(history_, &HistoryStore::typeTotals, this,
+            [this](const QVector<TypeTotal>& totals, bool collected, qint64 since, bool ok) {
+                if (totalsCurrent()) usage_->setTypeTotals(totals, collected, since, ok);
+            });
 
     // --- widgets ------------------------------------------------------------
     connect(tray_, &TrayIcon::settingsRequested, this, &MainWindow::openSettings);
@@ -321,8 +335,10 @@ MainWindow::MainWindow(QString socket_path, QString db_path, QWidget* parent)
     Appearance::instance().load();
 
     connect(graph_, &GraphTab::seriesNeeded, this, &MainWindow::requestSeries);
-    connect(graph_, &GraphTab::chooseDatesRequested, this, &MainWindow::chooseDates);
-    connect(usage_, &UsageTab::chooseDatesRequested, this, &MainWindow::chooseDates);
+    connect(graph_, &GraphTab::chooseDatesRequested, this, &MainWindow::chooseDates,
+            Qt::QueuedConnection);   // a modal window, not from inside the dropdown
+    connect(usage_, &UsageTab::chooseDatesRequested, this, &MainWindow::chooseDates,
+            Qt::QueuedConnection);   // a modal window, not from inside the dropdown
 
     // The graph's combo is the single source of truth for the window; the Usage
     // screen asks it to change and is told the answer, so the two can never
@@ -499,8 +515,10 @@ void MainWindow::refreshFromHistory() {
         fixed_issued_ = still ? issued : QString();
         totals_period_ = period;
         usage_->beginRefresh();
-        QMetaObject::invokeMethod(history_, [h = history_, pf, pt, now] {
+        QMetaObject::invokeMethod(history_, [h = history_, pf, pt, now, round = ++totals_round_] {
+            h->beginTotals(round);
             h->queryPeriodTotals(pf, pt, now);
+            h->endTotals(round);
         });
         requestSeries(period, visible_, now);
         return;
@@ -515,7 +533,9 @@ void MainWindow::refreshFromHistory() {
     // below have arrived, the Usage tab must not compare one period's headline
     // with another's rows.
     usage_->beginRefresh();
-    QMetaObject::invokeMethod(history_, [h = history_, w, now, ranged, res, from, to] {
+    QMetaObject::invokeMethod(history_, [h = history_, w, now, ranged, res, from, to,
+                                         round = ++totals_round_] {
+        h->beginTotals(round);
         if (ranged) {
             // Same signals, same tier: a selection narrows what is counted, not
             // how it is counted, so nothing downstream needs to know one exists.
@@ -529,6 +549,7 @@ void MainWindow::refreshFromHistory() {
             h->queryHostTotals(w, now);
             h->queryTypeTotals(w, now);
         }
+        h->endTotals(round);
         // Independent of the graph's window and of any selection: a cap runs on
         // its own cycle and is not something the timeline can narrow.
         h->queryQuota(now);
@@ -547,14 +568,21 @@ void MainWindow::chooseDates() {
                       now_on.kind == Period::Kind::Range ? std::optional<Period>(now_on) : std::nullopt,
                       this);
     // The total is the same stitched read as the headline, on the worker.
-    connect(&d, &DateRangeDialog::totalNeeded, this, [this](qint64 from, qint64 to, int token) {
-        if (!db_open_) return;
+    connect(&d, &DateRangeDialog::totalNeeded, this, [this, &d](qint64 from, qint64 to, int token) {
+        if (!db_open_) {
+            d.setTotal(token, 0, false);   // nobody will answer
+            return;
+        }
         const qint64 now = QDateTime::currentSecsSinceEpoch();
         QMetaObject::invokeMethod(history_, [h = history_, from, to, now, token] {
             h->queryRangeTotal(from, to, now, token);
         });
     });
     connect(history_, &HistoryStore::rangeTotal, &d, &DateRangeDialog::setTotal);
+    // Opened before the database, or before its first sample was known.
+    connect(history_, &HistoryStore::firstSample, &d, [&d](qint64 ts) {
+        if (ts > 0) d.setFirstData(QDateTime::fromSecsSinceEpoch(ts).date());
+    });
     if (d.exec() != QDialog::Accepted) return;
     // Usage first, so the Graph's announcement finds the entry there.
     usage_->setCustomPeriod(d.period());

@@ -89,6 +89,45 @@ void period_queries(const QString& dir) {
     raw.open(path.toStdString());
     CHECK(totals == 1 && got_token == 7 && got_bytes == raw.quota(kFixtureNow).used);
 
+    // The last ten minutes, as in the first minutes of a billing cycle: the
+    // minute rows the quota reads, not the live per-second ones.
+    h.queryRangeTotal(kFixtureNow - 600, kFixtureNow + 1, kFixtureNow, 8);
+    quint64 minutes = 0;
+    const auto plain = raw.iface_totals(bandsight::bucket_start(kFixtureNow - 600, 60), kFixtureNow, 60);
+    for (const auto& t : plain.value())
+        if (t.kind == "physical" || t.kind == "wifi") minutes += t.rx + t.tx;
+    CHECK(got_token == 8 && got_bytes == minutes);
+
+    // A round of totals is bracketed, so a reader can tell whose replies these
+    // are, and says whether every part of it was read.
+    int begun = 0, ended = 0;
+    bool round_ok = false;
+    QObject::connect(&h, &gui::HistoryStore::totalsBegin, [&](int r) { begun = r; });
+    QObject::connect(&h, &gui::HistoryStore::totalsEnd, [&](int r, bool ok) { ended = r; round_ok = ok; });
+    h.beginTotals(41);
+    h.queryPeriodTotals(cycle.start, kFixtureNow, kFixtureNow);
+    h.endTotals(41);
+    CHECK(begun == 41 && ended == 41 && round_ok);
+    {
+        sqlite3* db = nullptr;
+        sqlite3_open(path.toUtf8().constData(), &db);
+        sqlite3_exec(db, "ALTER TABLE app_samples RENAME TO hidden", nullptr, nullptr, nullptr);
+        h.beginTotals(42);
+        h.queryPeriodTotals(cycle.start, kFixtureNow, kFixtureNow);
+        h.endTotals(42);
+        CHECK(ended == 42 && !round_ok);
+        sqlite3_exec(db, "ALTER TABLE hidden RENAME TO app_samples", nullptr, nullptr, nullptr);
+        // A failed graph read is no points and ok=false, not an idle network.
+        bool series_ok = true;
+        QObject::connect(&h, &gui::HistoryStore::periodSeries,
+                         [&](const gui::Period&, const QVector<gui::SeriesPoint>&, bool ok) { series_ok = ok; });
+        sqlite3_exec(db, "ALTER TABLE iface_samples RENAME TO hidden", nullptr, nullptr, nullptr);
+        h.queryPeriodSeries(month, {2, 3}, kFixtureNow);
+        CHECK(!series_ok && points.isEmpty());
+        sqlite3_exec(db, "ALTER TABLE hidden RENAME TO iface_samples", nullptr, nullptr, nullptr);
+        sqlite3_close(db);
+    }
+
     // Never opened: still exactly one reply each, and no first sample.
     gui::HistoryStore closed;
     int closed_series = 0;

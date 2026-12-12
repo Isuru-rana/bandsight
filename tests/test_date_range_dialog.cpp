@@ -4,6 +4,9 @@
 // Runs on Qt's offscreen platform (set by ctest).
 #include <QApplication>
 #include <QCalendarWidget>
+#include <QEventLoop>
+#include <QPushButton>
+#include <QTimer>
 #include <QTextCharFormat>
 #include <QToolButton>
 
@@ -34,6 +37,12 @@ QToolButton* tile(DateRangeDialog& d, const QString& text) {
     return nullptr;
 }
 
+void wait(int ms) {
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -53,7 +62,10 @@ int main(int argc, char** argv) {
 
     d.pickDay(QDate(2026, 10, 5));
     d.pickDay(QDate(2026, 11, 18));
-    CHECK(asked.size() == 2);
+    // Clicks in quick succession ask for one total, the last selection's.
+    CHECK(asked.isEmpty());
+    wait(400);
+    CHECK(asked.size() == 1);
     const int token = asked.isEmpty() ? -1 : std::get<2>(asked.back());
     if (!asked.isEmpty()) {
         CHECK(std::get<0>(asked.back()) == midnight(2026, 10, 5));
@@ -70,6 +82,18 @@ int main(int argc, char** argv) {
     auto* cal = d.findChild<QCalendarWidget*>();
     CHECK(cal && cal->minimumDate() == QDate(2026, 7, 31) && cal->maximumDate() == QDate(2026, 11, 26));
 
+    // ... and look it: Qt leaves them in the normal text colour.
+    if (cal) {
+        const QColor grey = cal->palette().color(QPalette::Disabled, QPalette::Text);
+        CHECK(cal->dateTextFormat(QDate(2026, 11, 27)).foreground().color() == grey);
+        CHECK(cal->dateTextFormat(QDate(2026, 7, 30)).foreground().color() == grey);
+        CHECK(cal->dateTextFormat(QDate(2026, 11, 25)).foreground().color() != grey);
+    }
+    // A quick pick turns the calendar to what it picked.
+    for (QPushButton* b : d.findChildren<QPushButton*>())
+        if (b->text() == QLatin1String("Last month")) b->click();
+    CHECK(cal && cal->monthShown() == 10 && cal->yearShown() == 2026);
+
     // Months view: months with no data are disabled.
     d.setView(PickUnit::Month);
     CHECK(tile(d, QStringLiteral("Jun")) && !tile(d, QStringLiteral("Jun"))->isEnabled());
@@ -83,9 +107,41 @@ int main(int argc, char** argv) {
         QObject::connect(&other, &DateRangeDialog::totalNeeded,
                          [&](qint64, qint64, int tok) { other_token = tok; });
         other.pickDay(QDate(2026, 11, 2));
+        wait(400);
         CHECK(other_token > token);
         other.setTotal(token, 1, true);   // the first window's last request
         CHECK(other.summary().endsWith(QString::fromUtf8("\u2026")));
+    }
+
+    // The year arrows are off where there is no other year to go to.
+    {
+        auto* prev = tile(d, QString::fromUtf8("\u2039"));
+        auto* next = tile(d, QString::fromUtf8("\u203a"));
+        CHECK(prev && next && !prev->isEnabled() && !next->isEnabled());   // 2026 only
+        DateRangeDialog two(QDate(2025, 3, 1), QDate(2026, 11, 26), 1, std::nullopt, nullptr);
+        two.setView(PickUnit::Month);
+        prev = tile(two, QString::fromUtf8("\u2039"));
+        next = tile(two, QString::fromUtf8("\u203a"));
+        CHECK(prev && next && prev->isEnabled() && !next->isEnabled());
+        if (prev) prev->click();
+        CHECK(prev && next && !prev->isEnabled() && next->isEnabled());
+    }
+
+    // Opened before the first sample is known: bounded to today, then widened
+    // when the answer comes, keeping a selection the user already made.
+    {
+        const QDate today(2026, 11, 26);
+        DateRangeDialog early(today, today, 1, std::nullopt, nullptr);
+        CHECK(early.period() == Period::range(midnight(2026, 11, 26), midnight(2026, 11, 27)));
+        early.setFirstData(QDate(2025, 7, 31));
+        auto* c = early.findChild<QCalendarWidget*>();
+        CHECK(c && c->minimumDate() == QDate(2025, 7, 31));
+        CHECK(early.period() == Period::range(midnight(2026, 11, 1), midnight(2026, 11, 27)));
+        CHECK(tile(early, QStringLiteral("2025")) && tile(early, QStringLiteral("2026")));
+        DateRangeDialog picked(today, today, 1, std::nullopt, nullptr);
+        picked.pickDay(today);
+        picked.setFirstData(QDate(2026, 7, 31));
+        CHECK(picked.period() == Period::range(midnight(2026, 11, 26), midnight(2026, 11, 27)));
     }
 
     // Cancel leaves no result.

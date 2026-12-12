@@ -124,6 +124,12 @@ private:
     bool open_requested_ = false;
     bool history_failed_ = false;
     int pending_series_ = 0;
+    // Totals replies carry no period. Each refresh is a numbered round, and
+    // only the newest round's replies are shown: an older one's would appear
+    // under the newer period's name.
+    int totals_round_ = 0;            // the newest one asked for
+    int arriving_round_ = 0;          // the one whose replies are arriving
+    bool totalsCurrent() const { return arriving_round_ == totals_round_; }
     bool tray_available_;             // see setTrayAvailable; read by closeEvent
 };
 

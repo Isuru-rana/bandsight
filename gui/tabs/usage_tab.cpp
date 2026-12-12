@@ -42,7 +42,7 @@ UsageTab::UsageTab(QWidget* parent)
       traffic_note_(new QLabel),
       period_(new QLabel(this)),
       excluding_(new QLabel(this)),
-      periods_(new QComboBox(this)) {
+      periods_(new PeriodCombo(this)) {
     auto* total = new Card(tr("Total"));
     auto* total_body = new QWidget;
     auto* total_box = new QVBoxLayout(total_body);
@@ -132,17 +132,18 @@ UsageTab::UsageTab(QWidget* parent)
     shown_key_ = periods_->currentData().toString();
     connect(periods_, &QComboBox::currentIndexChanged, this, [this] {
         if (periods_->currentData().toString() == QLatin1String(kChooseKey)) {
-            // Put the selection back; only a pick from the popup opens the window.
-            const QSignalBlocker block(periods_);
-            periods_->setCurrentIndex(periods_->findData(shown_key_));
+            // As on the Graph tab: back to the period, and the window only if
+            // the entry was picked, not stepped onto.
+            const bool picked = !periods_->stepping();
+            {
+                const QSignalBlocker block(periods_);
+                periods_->setCurrentIndex(periods_->findData(shown_key_));
+            }
+            if (picked) emit chooseDatesRequested();
             return;
         }
         shown_key_ = periods_->currentData().toString();
         emit periodChangeRequested(selectedPeriod());
-    });
-
-    connect(periods_, &QComboBox::activated, this, [this](int i) {
-        if (periods_->itemData(i).toString() == QLatin1String(kChooseKey)) emit chooseDatesRequested();
     });
 
     auto* header = new QHBoxLayout;
@@ -414,6 +415,12 @@ void UsageTab::beginRefresh() {
     ++awaiting_split_;
     ++awaiting_apps_;
     ++awaiting_hosts_;
+}
+
+void UsageTab::dropRefresh() {
+    awaiting_split_ = qMax(0, awaiting_split_ - 1);
+    awaiting_apps_ = qMax(0, awaiting_apps_ - 1);
+    awaiting_hosts_ = qMax(0, awaiting_hosts_ - 1);
 }
 
 void UsageTab::setTotals(const QVector<AppTotal>& totals, bool complete) {

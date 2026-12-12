@@ -9,6 +9,7 @@
 #include "frame_types.h"
 #include "live_ring.h"
 #include "period.h"
+#include "period_combo.h"
 
 class QComboBox;
 
@@ -98,7 +99,7 @@ private:
     QSet<int> visible_;
     bool needs_seed_ = false;
 
-    QComboBox* combo_;
+    PeriodCombo* combo_;
     TrafficChart* chart_;
     TotalsCard* totals_;
 };

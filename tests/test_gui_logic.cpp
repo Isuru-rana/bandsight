@@ -136,6 +136,11 @@ void periods() {
     const Period to_tomorrow = Period::range(midnight(2026, 11, 20), midnight(2026, 11, 27));
     CHECK(period_span(to_tomorrow, now).second == now);
     CHECK(is_static(r, now) && !is_static(to_tomorrow, now));
+    // Just after midnight its last minutes are not rolled up yet: still read.
+    CHECK(!is_static(to_tomorrow, to_tomorrow.to + 90) && is_static(to_tomorrow, to_tomorrow.to + 900));
+    // One day is one date.
+    CHECK(period_label(Period::range(midnight(2026, 11, 30), midnight(2026, 12, 1))) ==
+          QLatin1String("30 Nov 2026"));
 
     // Keys: unique across the whole dropdown.
     QSet<QString> keys;

@@ -2,6 +2,8 @@
 #pragma once
 #include <QDate>
 
+#include <algorithm>
+
 #include "period.h"
 
 namespace bandsight::gui {
@@ -15,6 +17,10 @@ enum class QuickPick { ThisMonth, LastMonth, Last3Months, ThisYear, AllTime };
 class RangePick {
 public:
     RangePick(QDate first_data, QDate today);
+
+    // The first stored day, learned after the window opened. The selection is
+    // kept.
+    void setFirstData(QDate d) { min_ = std::min(d, max_); }
 
     // First click: that day, calendar month or calendar year. Second click:
     // the range from the first to this one, in either direction. Third click

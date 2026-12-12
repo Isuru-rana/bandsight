@@ -89,6 +89,7 @@ void HistoryStore::emitIfaceTotals(const std::optional<std::vector<core::IfaceTo
         // full all-zero series (see the note there). Same caller rule: no query
         // may be dispatched before opened() has arrived.
         warn("iface totals query failed, emitting an empty table:", db_);
+        round_ok_ = false;
     }
     emit ifaceTotals(out);
 }
@@ -114,6 +115,7 @@ void HistoryStore::emitAppTotals(const std::optional<std::vector<core::AppTotal>
     } else {
         // Empty vector on failure, like queryIfaceTotals; ok=false says so.
         warn("app totals query failed, emitting an empty table:", db_);
+        round_ok_ = false;
     }
     emit appTotals(out, totals.has_value());
 }
@@ -134,7 +136,10 @@ void HistoryStore::emitHostPairs(const core::HostPairs& r) {
         emit hostPairs({}, false, 0);
         return;
     }
-    if (!r.ok) warn("host totals query failed, emitting an empty table:", db_);
+    if (!r.ok) {
+        warn("host totals query failed, emitting an empty table:", db_);
+        round_ok_ = false;
+    }
     QVector<AppHostTotal> out;
     out.reserve(qsizetype(r.pairs.size()));
     for (const core::AppHostTotal& c : r.pairs)
@@ -159,16 +164,28 @@ void HistoryStore::emitTypeTotals(const core::TypeTotals& r) {
         emit typeTotals({}, false, 0, true);
         return;
     }
-    if (!r.ok) warn("type totals query failed, emitting an empty table:", db_);
+    if (!r.ok) {
+        warn("type totals query failed, emitting an empty table:", db_);
+        round_ok_ = false;
+    }
     QVector<TypeTotal> out;
     out.reserve(qsizetype(r.totals.size()));
     for (const core::TypeTotal& c : r.totals) out.push_back({c.proto, c.port, c.rx, c.tx});
     emit typeTotals(out, true, r.since, r.ok);
 }
 
+void HistoryStore::beginTotals(int round) {
+    round_ok_ = true;
+    emit totalsBegin(round);
+}
+
+void HistoryStore::endTotals(int round) { emit totalsEnd(round, round_ok_); }
+
 void HistoryStore::queryPeriodTotals(qint64 from, qint64 to, qint64 now) {
-    emitIfaceTotals(db_.iface_totals_stitched(from, to, now));
-    emitAppTotals(db_.app_totals_stitched(from, to, now));
+    // Minute rows at the finest, so "This month" is the quota bar's number in
+    // the first hour of a cycle too.
+    emitIfaceTotals(db_.iface_totals_stitched(from, to, now, 60));
+    emitAppTotals(db_.app_totals_stitched(from, to, now, 60));
     emitHostPairs(db_.host_pairs_stitched(from, to, now));
     emitTypeTotals(db_.type_totals_stitched(from, to, now));
 }
@@ -183,15 +200,19 @@ void HistoryStore::queryPeriodSeries(Period p, QSet<int> ifindexes, qint64 now) 
     const std::vector<int> ids(ifindexes.begin(), ifindexes.end());
     bool ok = true;
     const auto points = db_.series_stitched(res, start, period_span(p, now).second, ids, &ok);
-    if (!ok) warn("period series query failed, emitting an all-zero series:", db_);
     QVector<SeriesPoint> out;
-    out.reserve(qsizetype(points.size()));
-    for (const auto& pt : points) out.push_back({pt.ts, pt.rx, pt.tx});
-    emit periodSeries(p, out);
+    if (ok) {
+        out.reserve(qsizetype(points.size()));
+        for (const auto& pt : points) out.push_back({pt.ts, pt.rx, pt.tx});
+    } else {
+        // No points rather than zeroes: those would draw an idle network.
+        warn("period series query failed, emitting no points:", db_);
+    }
+    emit periodSeries(p, out, ok);
 }
 
 void HistoryStore::queryRangeTotal(qint64 from, qint64 to, qint64 now, int token) {
-    const auto totals = db_.iface_totals_stitched(from, std::min(to - 1, now), now);
+    const auto totals = db_.iface_totals_stitched(from, std::min(to - 1, now), now, 60);
     quint64 bytes = 0;
     if (totals) {
         for (const core::IfaceTotal& t : *totals)

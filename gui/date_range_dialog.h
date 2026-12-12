@@ -10,9 +10,11 @@
 #include "range_pick.h"
 
 class QCalendarWidget;
+class QGridLayout;
 class QLabel;
 class QPushButton;
 class QStackedWidget;
+class QTimer;
 class QToolButton;
 
 namespace bandsight::gui {
@@ -39,6 +41,9 @@ public slots:
     // The total for the request carrying `token`. An answer for an older
     // selection is ignored.
     void setTotal(int token, quint64 bytes, bool ok);
+    // The first stored day, when it is learned after the window opened. Widens
+    // every view; a selection the user made is kept.
+    void setFirstData(QDate d);
 
 signals:
     // [from, to) whole local days; emitted on every selection change, and once
@@ -48,6 +53,7 @@ signals:
 private:
     void changed();                 // repaint everything from pick_, ask for the total
     void fillMonths();
+    void buildYears();
     void click(QDate d, PickUnit u);
 
     RangePick pick_;
@@ -56,7 +62,9 @@ private:
     QDate first_data_;
     int month_year_;                // the year the Months view shows
     int token_ = 0;                 // from one counter for every window: see changed()
-    bool opened_ = false;
+    bool touched_ = false;          // the user picked something, or it opened on a range
+    // Quick clicks ask for one total, not a queue of long reads.
+    QTimer* ask_;
     std::optional<quint64> total_;
     bool total_ok_ = true;
 
@@ -65,6 +73,9 @@ private:
     QVector<QToolButton*> view_tabs_;
     QVector<QToolButton*> month_tiles_;
     QVector<QToolButton*> year_tiles_;
+    QGridLayout* year_grid_;
+    QToolButton* prev_year_;
+    QToolButton* next_year_;
     QLabel* month_year_label_;
     QLabel* summary_;
     QPushButton* show_;

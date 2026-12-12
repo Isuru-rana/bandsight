@@ -53,6 +53,11 @@ public slots:
     // tiers (core::HistoryDb::*_stitched) over [from, to], and arrive on the
     // same four signals as the window queries.
     void queryPeriodTotals(qint64 from, qint64 to, qint64 now);
+    // Around one round of totals queries: the replies between totalsBegin and
+    // totalsEnd are that round's. They carry no period of their own, and a
+    // reader that has asked again since must be able to drop them.
+    void beginTotals(int round);
+    void endTotals(int round);
     // Its graph: one point per period_graph_res(p) bucket from the period's
     // start to where the newest row of any tier ends (core series_stitched) -
     // never a zero-filled tail the rollup has not reached. Emits periodSeries
@@ -73,7 +78,10 @@ signals:
     void opened(const QString& db_path);
     void openFailed(const QString& db_path, const QString& reason);  // + SQLite's message
     void series(Window w, QVector<SeriesPoint> points);
-    void periodSeries(Period p, QVector<SeriesPoint> points);
+    // ok=false: the read failed and points is empty.
+    void periodSeries(Period p, QVector<SeriesPoint> points, bool ok);
+    void totalsBegin(int round);
+    void totalsEnd(int round, bool ok);   // ok=false: at least one read failed
     void firstSample(qint64 ts);
     void rangeTotal(int token, quint64 bytes, bool ok);
     void ifaceTotals(QVector<IfaceTotal> totals);
@@ -100,6 +108,7 @@ private:
     void emitTypeTotals(const core::TypeTotals& r);
 
     core::HistoryDb db_;
+    bool round_ok_ = true;   // since beginTotals
 };
 
 }  // namespace bandsight::gui

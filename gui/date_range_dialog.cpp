@@ -16,6 +16,8 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 #include "units.h"
 
 namespace bandsight::gui {
@@ -28,16 +30,23 @@ DateRangeDialog::DateRangeDialog(QDate first_data, QDate today, int cycle_day,
       today_(today),
       first_data_(first_data),
       month_year_(today.year()),
+      ask_(new QTimer(this)),
       calendar_(new QCalendarWidget(this)),
       views_(new QStackedWidget(this)),
       month_year_label_(new QLabel(this)),
       summary_(new QLabel(this)) {
     setWindowTitle(tr("Choose dates"));
+    ask_->setSingleShot(true);
+    connect(ask_, &QTimer::timeout, this, [this] {
+        const Period p = pick_.period();
+        emit totalNeeded(p.from, p.to, token_);
+    });
 
     if (current && current->kind == Period::Kind::Range) {
         pick_.set(QDateTime::fromSecsSinceEpoch(current->from).date(),
                   QDateTime::fromSecsSinceEpoch(current->to).date().addDays(-1));
         month_year_ = pick_.last().year();
+        touched_ = true;
     } else {
         pick_.quick(QuickPick::ThisMonth, cycle_day_);
     }
@@ -53,8 +62,13 @@ DateRangeDialog::DateRangeDialog(QDate first_data, QDate today, int cycle_day,
         b->setFlat(true);
         b->setAutoDefault(false);
         connect(b, &QPushButton::clicked, this, [this, q = q] {
+            touched_ = true;
             pick_.quick(q, cycle_day_);
-            month_year_ = pick_.last().year();
+            if (const QDate at = pick_.last(); at.isValid()) {   // turn to what was picked
+                month_year_ = at.year();
+                calendar_->setSelectedDate(at);
+                calendar_->setCurrentPage(at.year(), at.month());
+            }
             changed();
         });
         quick->addWidget(b);
@@ -89,21 +103,21 @@ DateRangeDialog::DateRangeDialog(QDate first_data, QDate today, int cycle_day,
     auto* months = new QWidget(this);
     auto* mbox = new QVBoxLayout(months);
     auto* mhead = new QHBoxLayout;
-    auto* prev = new QToolButton(months);
-    auto* next = new QToolButton(months);
-    prev->setText(QStringLiteral("‹"));
-    next->setText(QStringLiteral("›"));
-    connect(prev, &QToolButton::clicked, this, [this] {
+    prev_year_ = new QToolButton(months);
+    next_year_ = new QToolButton(months);
+    prev_year_->setText(QStringLiteral("‹"));
+    next_year_->setText(QStringLiteral("›"));
+    connect(prev_year_, &QToolButton::clicked, this, [this] {
         if (month_year_ > first_data_.year()) { --month_year_; fillMonths(); }
     });
-    connect(next, &QToolButton::clicked, this, [this] {
+    connect(next_year_, &QToolButton::clicked, this, [this] {
         if (month_year_ < today_.year()) { ++month_year_; fillMonths(); }
     });
-    mhead->addWidget(prev);
+    mhead->addWidget(prev_year_);
     mhead->addStretch();
     mhead->addWidget(month_year_label_);
     mhead->addStretch();
-    mhead->addWidget(next);
+    mhead->addWidget(next_year_);
     mbox->addLayout(mhead);
     auto* mgrid = new QGridLayout;
     const QLocale c = QLocale::c();
@@ -122,17 +136,8 @@ DateRangeDialog::DateRangeDialog(QDate first_data, QDate today, int cycle_day,
 
     // Years: one tile per year that holds data.
     auto* years = new QWidget(this);
-    auto* ygrid = new QGridLayout(years);
-    for (int y = first_data.year(), i = 0; y <= today.year(); ++y, ++i) {
-        auto* t = new QToolButton(years);
-        t->setText(QString::number(y));
-        t->setCheckable(true);
-        t->setMinimumSize(56, 36);
-        connect(t, &QToolButton::clicked, this, [this, y] { click(QDate(y, 1, 1), PickUnit::Year); });
-        year_tiles_.push_back(t);
-        ygrid->addWidget(t, i / 4, i % 4);
-    }
-    ygrid->setRowStretch(ygrid->rowCount(), 1);
+    year_grid_ = new QGridLayout(years);
+    buildYears();
     views_->addWidget(years);
 
     auto* right = new QVBoxLayout;
@@ -172,11 +177,40 @@ void DateRangeDialog::setView(PickUnit u) {
 void DateRangeDialog::pickDay(QDate d) { click(d, PickUnit::Day); }
 
 void DateRangeDialog::click(QDate d, PickUnit u) {
+    touched_ = true;
     pick_.click(d, u);
     changed();
 }
 
+void DateRangeDialog::buildYears() {
+    qDeleteAll(year_tiles_);
+    year_tiles_.clear();
+    for (int y = first_data_.year(), i = 0; y <= today_.year(); ++y, ++i) {
+        auto* t = new QToolButton(year_grid_->parentWidget());
+        t->setText(QString::number(y));
+        t->setCheckable(true);
+        t->setMinimumSize(56, 36);
+        connect(t, &QToolButton::clicked, this, [this, y] { click(QDate(y, 1, 1), PickUnit::Year); });
+        year_tiles_.push_back(t);
+        year_grid_->addWidget(t, i / 4, i % 4);
+    }
+    year_grid_->setRowStretch(int(year_tiles_.size()) / 4 + 1, 1);
+}
+
+void DateRangeDialog::setFirstData(QDate d) {
+    d = std::min(d, today_);
+    if (d == first_data_ && total_ok_) return;   // nothing learned, nothing to ask again
+    first_data_ = d;
+    pick_.setFirstData(d);
+    if (!touched_) pick_.quick(QuickPick::ThisMonth, cycle_day_);
+    calendar_->setMinimumDate(d);
+    buildYears();
+    changed();
+}
+
 void DateRangeDialog::fillMonths() {
+    prev_year_->setEnabled(month_year_ > first_data_.year());
+    next_year_->setEnabled(month_year_ < today_.year());
     month_year_label_->setText(QString::number(month_year_));
     for (int m = 1; m <= 12; ++m) {
         QToolButton* t = month_tiles_[m - 1];
@@ -197,6 +231,14 @@ void DateRangeDialog::changed() {
     QTextCharFormat in;
     in.setBackground(band);
     in.setForeground(calendar_->palette().color(QPalette::Text));
+    // Qt refuses days outside the bounds but draws them like any other. A page
+    // shows six weeks, so that is as far as they can be seen.
+    QTextCharFormat off;
+    off.setForeground(calendar_->palette().color(QPalette::Disabled, QPalette::Text));
+    for (int i = 1; i <= 42; ++i) {
+        calendar_->setDateTextFormat(today_.addDays(i), off);
+        calendar_->setDateTextFormat(first_data_.addDays(-i), off);
+    }
     for (QDate d = pick_.first(); d.isValid() && d <= pick_.last(); d = d.addDays(1))
         calendar_->setDateTextFormat(d, in);
     fillMonths();
@@ -214,17 +256,12 @@ void DateRangeDialog::changed() {
     // must never match a token of the next one.
     static int next_token = 0;
     token_ = ++next_token;
-    const Period p = pick_.period();
-    // Connections are made after construction; the opening request waits for
-    // the event loop so it reaches them.
-    if (!opened_) {
-        opened_ = true;
-        QTimer::singleShot(0, this, [this, p, t = token_] {
-            if (t == token_) emit totalNeeded(p.from, p.to, t);
-        });
-    } else {
-        emit totalNeeded(p.from, p.to, token_);
-    }
+    // Not at once: the opening request must wait for the connections made after
+    // construction, and quick clicks replace each other.
+    if (pick_.first().isValid())
+        ask_->start(150);
+    else
+        ask_->stop();   // nothing picked, nothing to total
 }
 
 void DateRangeDialog::setTotal(int token, quint64 bytes, bool ok) {

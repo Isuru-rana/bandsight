@@ -9,6 +9,7 @@
 #include <ctime>
 
 #include "check.h"
+#include "combo_input.h"
 #include "period.h"
 #include "period_combo.h"
 #include "tabs/graph_tab.h"
@@ -59,12 +60,16 @@ void graph_periods() {
     CHECK(combo && combo->count() == 14);
     CHECK(combo && combo->itemText(combo->count() - 1) == QString::fromUtf8("Choose dates\u2026"));
 
-    // Choose dates asks for the window and changes nothing itself. Landing on
-    // it by the wheel or an arrow key (no popup) changes nothing and opens nothing.
-    if (combo) combo->setCurrentIndex(combo->count() - 1);
-    CHECK(choose == 0 && changed == 0 && g.period() == Period::rolling(Window::FiveMin));
-    if (combo) emit combo->activated(combo->count() - 1);
+    // Picked from the list, Choose dates asks for the window and changes
+    // nothing itself.
+    if (combo) pick_last(combo);
     CHECK(choose == 1 && changed == 0 && g.period() == Period::rolling(Window::FiveMin));
+    // The wheel and the arrow keys stop at All time: they open nothing.
+    g.selectPeriod(list[1]);
+    if (combo) { wheel_down(combo); press(combo, Qt::Key_Down); press(combo, Qt::Key_End); }
+    CHECK(choose == 1 && g.period() == list[1]);
+    g.selectPeriod(Period::rolling(Window::FiveMin));
+    changed = 0;
 
     // The chosen range becomes one entry, selected, drawn on its own axis.
     g.setCustomPeriod(r1);

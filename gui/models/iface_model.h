@@ -45,6 +45,7 @@ public:
     // no row.
     void setPeriodLabel(const QString& label);
     const QString& periodLabel() const { return period_label_; }
+    const QVector<IfaceTotal>& totals() const { return rows_; }   // for tests
 
     int rowCount(const QModelIndex& parent = {}) const override;
     int columnCount(const QModelIndex& parent = {}) const override;

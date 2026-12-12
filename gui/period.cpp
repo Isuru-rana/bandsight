@@ -50,6 +50,7 @@ QString period_label(const Period& p) {
     const QDate last = QDateTime::fromSecsSinceEpoch(p.to).date().addDays(-1);
     if (p.kind == Period::Kind::Cycle && first.day() == 1)
         return first.toString(QStringLiteral("MMMM yyyy"));
+    if (first == last) return first.toString(QStringLiteral("d MMM yyyy"));
     const QString dash = QStringLiteral(" – ");
     if (first.year() == last.year())
         return first.toString(QStringLiteral("d MMM")) + dash + last.toString(QStringLiteral("d MMM yyyy"));
@@ -65,7 +66,9 @@ bool is_static(const Period& p, qint64 now) {
         case Period::Kind::Rolling: return false;
         case Period::Kind::AllTime: return true;
         case Period::Kind::Cycle: return !p.current;
-        case Period::Kind::Range: return p.to <= now;
+        // The last minutes before midnight are rolled up a minute or two after
+        // it; a range read once before that would miss them for good.
+        case Period::Kind::Range: return p.to + 600 <= now;
     }
     return false;
 }

@@ -8,6 +8,7 @@
 
 #include "frame_types.h"
 #include "period.h"
+#include "period_combo.h"
 
 class QComboBox;
 class QLabel;
@@ -52,6 +53,9 @@ public slots:
     // the matching list have both arrived; they are never computed from one
     // period's headline and another period's rows.
     void beginRefresh();
+    // That refresh was superseded before it was answered; its replies are not
+    // coming.
+    void dropRefresh();
     // The window's overall split, which comes from the interface totals rather
     // than from summing the apps: unattributed bytes are real traffic and must
     // not vanish from the headline just because no process owned them.
@@ -150,7 +154,7 @@ private:
     QLabel* traffic_note_;
     QLabel* period_;
     QLabel* excluding_;
-    QComboBox* periods_;
+    PeriodCombo* periods_;
     QVector<Period> fixed_;
     std::optional<Period> custom_;
     QString shown_key_;   // the entry on screen, to go back to from "Choose dates…"
