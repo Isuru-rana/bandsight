@@ -2,13 +2,13 @@ Origin: Bandsight
 Label: Bandsight
 Suite: stable
 Codename: stable
-Date: Sun, 15 Nov 2026 06:54:42 +0000
+Date: Sat, 12 Dec 2026 03:02:04 +0000
 Architectures: amd64
 Components: main
 Description: Bandsight network usage monitor
 MD5Sum:
- 98289ce0adfb54a376a0452769fdc8bd             4726 main/binary-amd64/Packages
- eefd70efcd4ac30077c993e376b3e1b4             1091 main/binary-amd64/Packages.gz
+ 2a3346e94e399fadd9ab04a273a9b908             5515 main/binary-amd64/Packages
+ 3d6134f6685950d585da954acc3b2d70             1200 main/binary-amd64/Packages.gz
 SHA256:
- 07100e0d98d092301c6c9be07e0313b94e59881737995e38971dc67540c69717             4726 main/binary-amd64/Packages
- 857e83d06859dd6a1ea199b53d594faefdec2e4e706e87cd4ad4d8ee9f01c99b             1091 main/binary-amd64/Packages.gz
+ 93f4e49836b779a568c9980996923dc74f8ca4a17195456763a20b3d74bd1d78             5515 main/binary-amd64/Packages
+ b230f351d7e8fdf16e485aba92465d50d3da9bac1fb7ba19dca56e11e4000ece             1200 main/binary-amd64/Packages.gz
