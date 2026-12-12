@@ -5,29 +5,9 @@ is also the text of its [GitHub release](https://github.com/Isuru-rana/bandsight
 
 ## [0.7.1] - 2026-12-12
 
-### Changed
-- Choose dates: a one-day range shows one date
-- Choose dates: quick clicks read the total once, not once per click
-- Choose dates: year arrows greyed out when there is no other year
-
-### Fixed
-- Choose dates: days without data not greyed out
-- Choose dates: calendar staying on the old month after a quick pick
-- "Choose dates…" picked from the list did not open the window
-- "This month" above the data cap bar during the first hour of a billing cycle
-- A past range that failed to load stayed empty until picked again
-- Totals of the previous period shown under the new name when switching fast
-- A failed graph read drawn as an idle network
-- A chosen range ending today missing its last minutes after midnight
-- Choose dates total stuck on "…" while the database is not open
-- Choose dates offering only today when opened right after start
-- Failed reads under-counting a past period without an error
-- Rows dated 1970 (clock not set yet) taken as the first data
-
-## [0.7.0] - 2026-11-30
-
 ### Added
-- Graph and Usage: Choose dates… window to pick days, months or years, with This month and All time in the period list
+- Graph and Usage: Choose dates… window to pick days, months or years, with the total for the range
+- Graph and Usage: This month and All time in the period list
 
 ### Changed
 - Graph: 1 hour to 30 day windows show speed (Mb/s or MB/s), the average per minute or hour, not MB per bucket
@@ -35,6 +15,10 @@ is also the text of its [GitHub release](https://github.com/Isuru-rana/bandsight
 ### Fixed
 - bandsight-cli hosts and types for a billing cycle or a range older than 2 days counted only the last 2 days
 - Usage timeline labelled the 30 minute window with dates and the 7 day window with times
+- Totals of the previous period shown under the new name when switching fast
+
+### Notes
+- 0.7.0 was not released
 
 ## [0.6.1] - 2026-11-15
 
