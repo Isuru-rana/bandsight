@@ -3,6 +3,25 @@
 What each release added, changed, fixed and removed. The section for a version
 is also the text of its [GitHub release](https://github.com/Isuru-rana/bandsight/releases).
 
+## [0.8.0] - 2026-12-24
+
+### Changed
+- Window hidden in the tray or minimised: no history reads, only the data cap once a minute
+- Interface totals up to 35 times faster on machines with many old container interfaces
+- Large sorts stay in memory, no temporary files
+- Daemon binary a third of its size
+- Group `bandsight` can read the database but no longer write to it, existing installs included
+- All binaries built with stack protection, fortified calls and full RELRO
+
+### Fixed
+- Many quick connections to the control socket could delay sampling and fill the journal
+
+### Removed
+- Qt Charts, and Qt Sql outside one test
+
+### Notes
+- Scripts that wrote to the database directly need root now
+
 ## [0.7.1] - 2026-12-12
 
 ### Added

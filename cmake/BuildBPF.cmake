@@ -15,11 +15,15 @@ function(bandsight_add_bpf target source)
     message(FATAL_ERROR "Unsupported architecture for BPF build: ${arch}")
   endif()
 
+  # CO-RE needs clang's -g for the BTF, which also writes ten times as much
+  # DWARF that nothing reads. The object is embedded in the daemon, so it goes:
+  # bpftool's linker keeps the BTF and drops the rest.
   add_custom_command(
     OUTPUT ${obj}
     COMMAND clang -g -O2 -target bpf -D__TARGET_ARCH_${bpf_arch}
                   -I${CMAKE_SOURCE_DIR}/bpf
-                  -c ${CMAKE_SOURCE_DIR}/${source} -o ${obj}
+                  -c ${CMAKE_SOURCE_DIR}/${source} -o ${obj}.full
+    COMMAND bpftool gen object ${obj} ${obj}.full
     DEPENDS ${CMAKE_SOURCE_DIR}/${source} ${CMAKE_SOURCE_DIR}/bpf/vmlinux.h
     COMMENT "Compiling BPF object ${stem}.bpf.o"
     VERBATIM)

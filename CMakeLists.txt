@@ -1,11 +1,33 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.25)
-project(bandsight LANGUAGES CXX C VERSION 0.7.1)
+project(bandsight LANGUAGES CXX C VERSION 0.8.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_compile_options(-Wall -Wextra -Werror)
 
+# Hardening, spelled out: Ubuntu's compiler turns these on by itself, Debian's
+# and Fedora's do not outside their own packaging tools, and the released
+# packages are built there. The daemon runs as root. tests/release_binaries.sh
+# checks the result.
+include(CheckPIESupported)
+check_pie_supported()
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+add_compile_options(-fstack-protector-strong -fstack-clash-protection)
+add_compile_definitions(_GLIBCXX_ASSERTIONS)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+  add_compile_options(-fcf-protection)
+endif()
+# Only with optimisation, which it needs. Level 3 is GCC 12 and later.
+set(_fortify 3)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 12)
+  set(_fortify 2)
+endif()
+add_compile_options("$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:-U_FORTIFY_SOURCE;-D_FORTIFY_SOURCE=${_fortify}>")
+add_link_options(-Wl,-z,relro,-z,now)
+# Leaves out functions nothing calls.
+add_compile_options(-ffunction-sections -fdata-sections)
+add_link_options(-Wl,--gc-sections)
 
 # Version and build type for the daemon's --version and hello frame and the
 # GUI's About page, from project() above and never written anywhere else.
@@ -140,9 +162,9 @@ add_dependencies(bandsight_core bandsight_bpf)
 # ---- GUI -------------------------------------------------------------------
 option(BANDSIGHT_BUILD_GUI "Build the Qt6 GUI" ON)
 if(BANDSIGHT_BUILD_GUI)
-  find_package(Qt6 6.4 QUIET COMPONENTS Widgets Charts Sql Network)
+  find_package(Qt6 6.4 QUIET COMPONENTS Widgets Network)
   if(NOT Qt6_FOUND)
-    message(STATUS "bandsight: Qt6 Widgets/Charts/Sql not found - GUI disabled, daemon-only build")
+    message(STATUS "bandsight: Qt6 Widgets/Network not found - GUI disabled, daemon-only build")
     set(BANDSIGHT_BUILD_GUI OFF)
   endif()
 endif()
@@ -193,7 +215,7 @@ if(BANDSIGHT_BUILD_GUI)
   # BPF skeleton into the GUI. bandsight_common's only dependency is sqlite3,
   # which the daemon in the same package already needs.
   target_link_libraries(bandsight PRIVATE bandsight_common
-                        Qt6::Widgets Qt6::Charts Qt6::Sql Qt6::Network)
+                        Qt6::Widgets Qt6::Network)
   add_dependencies(bandsight bandsight_git_commit)
   install(TARGETS bandsight RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
@@ -300,6 +322,12 @@ if(BANDSIGHT_BUILD_TESTS)
                    ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR}/cli-without-qt)
   set_tests_properties(cli_without_qt PROPERTIES LABELS slow TIMEOUT 900)
 
+  # The binaries as they would ship: hardening, no BPF debug information, no
+  # unused Qt module.
+  add_test(NAME release_binaries
+           COMMAND ${BANDSIGHT_SH} ${CMAKE_SOURCE_DIR}/tests/release_binaries.sh
+                   ${CMAKE_BINARY_DIR} "$<CONFIG>")
+
   # Runs the real bandsightd binary: --version and --help must exit before
   # anything is opened, and a bad flag must not start the daemon.
   add_executable(test_cli tests/test_cli.cpp)
@@ -314,12 +342,15 @@ if(BANDSIGHT_BUILD_TESTS)
         gui/history_store.cpp gui/period.cpp)
     set_target_properties(test_history_query PROPERTIES AUTOMOC ON)
     target_include_directories(test_history_query PRIVATE ${CMAKE_SOURCE_DIR}/gui)
-    target_link_libraries(test_history_query PRIVATE bandsight_core Qt6::Core Qt6::Sql)
+    target_link_libraries(test_history_query PRIVATE bandsight_core Qt6::Core)
     add_test(NAME history_query COMMAND test_history_query)
 
     # The QtSql HistoryStore and the Qt formatting as they were before moving
     # onto core/ (tests/legacy/), against the current ones on the same inputs;
-    # and bandsight-cli's periods against the GUI's windows.
+    # and bandsight-cli's periods against the GUI's windows. The old store is the
+    # only thing here that still needs Qt Sql.
+    find_package(Qt6 QUIET COMPONENTS Sql)
+    if(TARGET Qt6::Sql)
     add_executable(test_query_parity tests/test_query_parity.cpp
         tests/legacy/legacy_history_store.cpp tests/legacy/legacy_logic.cpp
         gui/history_store.cpp gui/period.cpp gui/units.cpp gui/service_names.cpp gui/host_class.cpp
@@ -330,6 +361,9 @@ if(BANDSIGHT_BUILD_TESTS)
     target_link_libraries(test_query_parity PRIVATE bandsight_core bandsight_cli
                           Qt6::Core Qt6::Sql Qt6::Network)
     add_test(NAME query_parity COMMAND test_query_parity)
+    else()
+      message(STATUS "bandsight: Qt6 Sql not found - query_parity test skipped")
+    endif()
 
     add_executable(test_service_names tests/test_service_names.cpp gui/service_names.cpp)
     target_include_directories(test_service_names PRIVATE ${CMAKE_SOURCE_DIR}/gui)
@@ -340,7 +374,7 @@ if(BANDSIGHT_BUILD_TESTS)
         gui/frame_codec.cpp gui/host_class.cpp gui/period.cpp gui/range_pick.cpp)
     set_target_properties(test_gui_logic PROPERTIES AUTOMOC ON)
     target_include_directories(test_gui_logic PRIVATE ${CMAKE_SOURCE_DIR}/gui)
-    target_link_libraries(test_gui_logic PRIVATE bandsight_core Qt6::Core Qt6::Sql Qt6::Network)
+    target_link_libraries(test_gui_logic PRIVATE bandsight_core Qt6::Core Qt6::Network)
     add_test(NAME gui_logic COMMAND test_gui_logic)
 
     # Every palette in the theme table against the contrast and colour-vision
@@ -359,7 +393,7 @@ if(BANDSIGHT_BUILD_TESTS)
       target_include_directories(test_${_t} PRIVATE
           ${CMAKE_SOURCE_DIR}/gui ${CMAKE_SOURCE_DIR}/daemon ${CMAKE_BINARY_DIR}/generated)
       target_link_libraries(test_${_t} PRIVATE bandsight_common
-          Qt6::Widgets Qt6::Charts Qt6::Sql Qt6::Network)
+          Qt6::Widgets Qt6::Network)
       add_dependencies(test_${_t} bandsight_git_commit)
       add_test(NAME ${_t} COMMAND test_${_t})
     endforeach()
@@ -383,7 +417,6 @@ set(CPACK_STRIP_FILES ON)
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 set(CPACK_DEBIAN_PACKAGE_SECTION "net")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6sql6-sqlite")
 set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
     "${CMAKE_SOURCE_DIR}/packaging/deb/postinst;${CMAKE_SOURCE_DIR}/packaging/deb/prerm;${CMAKE_SOURCE_DIR}/packaging/deb/postrm")
 set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION ON)
@@ -392,7 +425,6 @@ set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_PACKAGE_LICENSE "GPL-3.0-or-later")
 set(CPACK_RPM_PACKAGE_GROUP "Applications/Internet")
 set(CPACK_RPM_PACKAGE_AUTOREQ ON)
-set(CPACK_RPM_PACKAGE_REQUIRES "qt6-qtbase-sqlite or libQt6Sql6-sqlite")
 set(CPACK_RPM_POST_INSTALL_SCRIPT_FILE "${CMAKE_SOURCE_DIR}/packaging/rpm/post.sh")
 set(CPACK_RPM_PRE_UNINSTALL_SCRIPT_FILE "${CMAKE_SOURCE_DIR}/packaging/rpm/preun.sh")
 set(CPACK_RPM_POST_UNINSTALL_SCRIPT_FILE "${CMAKE_SOURCE_DIR}/packaging/rpm/postun.sh")

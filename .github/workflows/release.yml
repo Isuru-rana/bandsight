@@ -22,7 +22,7 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y \
             build-essential cmake pkg-config libsqlite3-dev libbpf-dev clang bpftool \
-            qt6-base-dev libqt6charts6-dev dpkg-dev file tzdata
+            qt6-base-dev libqt6sql6-sqlite dpkg-dev file tzdata
       - name: Build
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
@@ -46,7 +46,7 @@ jobs:
       - name: Install build dependencies
         run: |
           dnf install -y gcc-c++ cmake pkgconf-pkg-config sqlite-devel libbpf-devel clang bpftool \
-            qt6-qtbase-devel qt6-qtcharts-devel rpm-build tzdata
+            qt6-qtbase-devel rpm-build tzdata
       - name: Build
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
@@ -68,7 +68,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed base-devel cmake clang bpf pkgconf sqlite libbpf qt6-base qt6-charts
+        run: pacman -Syu --noconfirm --needed base-devel cmake clang bpf pkgconf sqlite libbpf qt6-base
       - name: Build with PKGBUILD
         run: |
           useradd -m builder

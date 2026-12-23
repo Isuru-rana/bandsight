@@ -187,6 +187,7 @@ sudo usermod -aG bandsight $USER
 The GUI reads the daemon's database directly, and the database directory is only
 open to that group. Without it the window still opens and tells you the exact
 command to run. Then launch **Bandsight** from your app menu, or run `bandsight`.
+The group can read the history but not change it.
 
 Anyone in the `bandsight` group can see per-app usage for every process on the
 machine, so add users accordingly.
@@ -352,14 +353,14 @@ Debian / Ubuntu dependencies:
 
 ```bash
 sudo apt install build-essential cmake pkg-config libsqlite3-dev libbpf-dev clang bpftool \
-    qt6-base-dev libqt6charts6-dev libqt6sql6-sqlite
+    qt6-base-dev libqt6sql6-sqlite
 ```
 
 Fedora:
 
 ```bash
 sudo dnf install gcc-c++ cmake pkgconf-pkg-config sqlite-devel libbpf-devel clang bpftool \
-    qt6-qtbase-devel qt6-qtcharts-devel
+    qt6-qtbase-devel
 ```
 
 Build and install:
