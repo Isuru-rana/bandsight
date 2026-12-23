@@ -162,6 +162,10 @@ bool HistoryDb::open(const std::string& path, Check check) {
         // Matches the Qt SQLite driver's default, which the GUI used before:
         // a reader that meets the daemon mid-checkpoint waits instead of failing.
         sqlite3_busy_timeout(db, 5000);
+        // Grouping a day of hosts outgrows SQLite's cache, and by default it
+        // then spills to a temporary file: 3 MB written and deleted at every
+        // refresh. A few megabytes of memory while the query runs instead.
+        sqlite3_exec(db, "PRAGMA temp_store=MEMORY", nullptr, nullptr, nullptr);
         if (check == Check::None) {
             db_ = db;
             return true;
@@ -223,11 +227,17 @@ std::optional<std::vector<IfaceTotal>> HistoryDb::iface_totals(std::int64_t from
     // Grouped by name, not ifindex: a replugged adapter is one interface under
     // several ifindexes. The kind is the newest ifindex's - SQLite takes a bare
     // column from the row that MAX() picked.
+    //
+    // Samples are summed per interface BEFORE the join. The key is (res, ts,
+    // iface_id), so joining them directly read the whole period again for every
+    // interface, and a machine that runs containers has thousands: old veths
+    // all keep a row.
     Stmt q(db_,
         "SELECT MAX(i.id), i.name, i.kind, "
-        "COALESCE(SUM(s.rx),0), COALESCE(SUM(s.tx),0), GROUP_CONCAT(DISTINCT i.id) "
-        "FROM ifaces i LEFT JOIN iface_samples s "
-        "  ON s.iface_id = i.id AND s.res=? AND s.ts>=? AND s.ts<=? "
+        "COALESCE(SUM(s.rx),0), COALESCE(SUM(s.tx),0), GROUP_CONCAT(i.id) "
+        "FROM ifaces i LEFT JOIN ("
+        "  SELECT iface_id, SUM(rx) AS rx, SUM(tx) AS tx FROM iface_samples "
+        "  WHERE res=? AND ts>=? AND ts<=? GROUP BY iface_id) s ON s.iface_id = i.id "
         "WHERE i.id != 0 GROUP BY i.name ORDER BY i.name");
     q.bind(res).bind(from).bind(to);
     std::vector<IfaceTotal> out;

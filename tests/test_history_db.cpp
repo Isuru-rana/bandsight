@@ -399,6 +399,69 @@ void parsing() {
     CHECK(core::parse_i64("-5") == -5 && !core::parse_i64("5x"));
 }
 
+// What the reader's connections cost, seen from SQLite itself: every handle
+// opened in this process reports the steps each statement took.
+struct Cost {
+    sqlite3* db = nullptr;
+    std::int64_t steps = 0;
+};
+Cost g_cost;
+
+int on_statement(unsigned, void*, void* stmt, void*) {
+    g_cost.steps += sqlite3_stmt_status(static_cast<sqlite3_stmt*>(stmt), SQLITE_STMTSTATUS_VM_STEP, 1);
+    return 0;
+}
+
+int on_open(sqlite3* db, char**, const void*) {
+    g_cost.db = db;
+    sqlite3_trace_v2(db, SQLITE_TRACE_PROFILE, on_statement, nullptr);
+    return SQLITE_OK;
+}
+
+// Docker gives every container start a new veth, and each keeps its row, so a
+// laptop collects thousands. The interface totals once read every sample of
+// the period again for each of them.
+void many_dead_interfaces(const std::string& dir) {
+    const std::string path = dir + "/veths.db";
+    {
+        Store s(path);
+        s.migrate();
+        s.upsert_iface(2, "eth0", "physical");
+        for (int i = 0; i < 1000; ++i) s.upsert_iface(100 + i, std::string("veth").append(std::to_string(i)), "virtual");
+        for (int i = 0; i < 500; ++i) s.write_samples(kFixtureNow - i, {{2, 3, 1}}, {}, {}, {});
+    }
+    sqlite3_auto_extension(reinterpret_cast<void (*)()>(on_open));
+    {
+        core::HistoryDb db;
+        CHECK(db.open(path));
+        g_cost.steps = 0;
+        const auto t = db.iface_totals(kFixtureNow - 1000, kFixtureNow, 1);
+        CHECK(t && t->size() == 1002);
+        if (t)
+            for (const auto& i : *t) CHECK(i.rx == (i.name == "eth0" ? 1500u : 0u));
+        // 1,000 interfaces and 500 samples: near their sum, not their product.
+        CHECK(g_cost.steps > 0 && g_cost.steps < 100'000);
+    }
+    sqlite3_cancel_auto_extension(reinterpret_cast<void (*)()>(on_open));
+}
+
+// Sorting a month of hosts spilled megabytes to a temporary file at every
+// refresh, all day long.
+void sorts_stay_in_memory(const std::string& path) {
+    sqlite3_auto_extension(reinterpret_cast<void (*)()>(on_open));
+    {
+        core::HistoryDb db;
+        CHECK(db.open(path, core::HistoryDb::Check::None));   // as the GUI opens it
+        int store = -1;
+        sqlite3_exec(g_cost.db, "PRAGMA temp_store", [](void* out, int, char** v, char**) {
+            *static_cast<int*>(out) = std::atoi(v[0]);
+            return 0;
+        }, &store, nullptr);
+        CHECK(store == 2);
+    }
+    sqlite3_cancel_auto_extension(reinterpret_cast<void (*)()>(on_open));
+}
+
 }  // namespace
 
 int main() {
@@ -417,6 +480,8 @@ int main() {
     parsing();
     tiers();
     stitched(dir);
+    many_dead_interfaces(dir);
+    sorts_stay_in_memory(path);
 
     std::filesystem::remove_all(dir);
     return g_failures == 0 ? 0 : 1;
