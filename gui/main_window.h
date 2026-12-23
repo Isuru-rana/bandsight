@@ -62,8 +62,14 @@ public:
 
 protected:
     void closeEvent(QCloseEvent* e) override;
+    void showEvent(QShowEvent* e) override;
+    void changeEvent(QEvent* e) override;
+    bool eventFilter(QObject* o, QEvent* e) override;
 
 private:
+    bool isSeen() const;
+    void onRefreshTick();             // refreshes, or when unseen marks stale_
+    void catchUp();                   // refreshes if a tick was missed unseen
     void updateBanner();
     void onHello(const HelloInfo& h);
     void startOpen();                 // idempotent; the only caller of open()
@@ -95,6 +101,8 @@ private:
     // sent without its newline.
     QTimer* config_reply_timeout_;
     QTimer* refresh_;
+    bool stale_ = false;              // a tick passed while nobody could see
+    int unseen_ticks_ = 0;
     TrayIcon* tray_;
     QString db_path_;
     DaemonInfo daemon_;               // from the last hello, for About

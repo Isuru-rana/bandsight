@@ -12,6 +12,7 @@
 #include <QTabWidget>
 #include <QTimer>
 #include <QToolButton>
+#include <QWindow>
 #include <QVBoxLayout>
 #include <QPainter>
 #include <QPainterPath>
@@ -59,6 +60,7 @@ void register_metatypes() {
 }
 
 constexpr int kRefreshMs = 10'000;
+constexpr int kUnseenTicksPerCap = 6;   // the data cap once a minute while unseen
 constexpr int kBannerPollMs = 1'000;   // see the poll's own note in the ctor
 // No hello means no db path from the daemon, but history may still be readable
 // (spec §6.2) - so after this long, open the default path anyway.
@@ -375,7 +377,7 @@ MainWindow::MainWindow(QString socket_path, QString db_path, QWidget* parent)
             this, &MainWindow::applyVisible);
 
     refresh_->setObjectName(QStringLiteral("historyRefresh"));  // findChild, for tests
-    connect(refresh_, &QTimer::timeout, this, &MainWindow::refreshFromHistory);
+    connect(refresh_, &QTimer::timeout, this, &MainWindow::onRefreshTick);
     refresh_->start(kRefreshMs);   // the no-query-before-opened gate is inside
 
     // LiveClient signals transitions, and a socket that fails the same way every
@@ -417,6 +419,53 @@ void MainWindow::closeEvent(QCloseEvent* e) {
     }
     hide();
     e->ignore();
+}
+
+// Exposed, not only visible: Wayland does not tell a client that it was
+// minimised or covered, but Qt then stops calling the window exposed.
+bool MainWindow::isSeen() const {
+    const QWindow* w = windowHandle();
+    return isVisible() && !isMinimized() && w && w->isExposed();
+}
+
+// The window spends most of its life in the tray, and reading a day of history
+// every ten seconds for nobody was most of what this process did. Unseen, only
+// the data cap is read, for the tray icon's colour.
+void MainWindow::onRefreshTick() {
+    if (isSeen()) {
+        refreshFromHistory();
+        return;
+    }
+    stale_ = true;
+    if (++unseen_ticks_ % kUnseenTicksPerCap != 0 || !db_open_) return;
+    QMetaObject::invokeMethod(history_, [h = history_, now = QDateTime::currentSecsSinceEpoch()] {
+        h->queryQuota(now);
+    });
+}
+
+// Only when a tick was missed: a compositor can hide and expose a window many
+// times a second, and each time would otherwise read everything again.
+void MainWindow::catchUp() {
+    if (!stale_ || !isSeen()) return;
+    stale_ = false;
+    unseen_ticks_ = 0;
+    refreshFromHistory();
+}
+
+void MainWindow::showEvent(QShowEvent* e) {
+    QMainWindow::showEvent(e);
+    if (QWindow* w = windowHandle()) w->installEventFilter(this);   // for Expose
+    catchUp();
+}
+
+void MainWindow::changeEvent(QEvent* e) {
+    QMainWindow::changeEvent(e);
+    if (e->type() == QEvent::WindowStateChange) catchUp();
+}
+
+bool MainWindow::eventFilter(QObject* o, QEvent* e) {
+    if (o == windowHandle() && e->type() == QEvent::Expose) catchUp();
+    return QMainWindow::eventFilter(o, e);
 }
 
 SettingsDialog* MainWindow::settingsDialog() const { return settings_; }

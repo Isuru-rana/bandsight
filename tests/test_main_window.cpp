@@ -19,6 +19,7 @@
 #include "core/history_db.h"
 #include "date_range_dialog.h"
 #include "fixture_db.h"
+#include "history_store.h"
 #include "live_client.h"
 #include "main_window.h"
 #include "models/iface_model.h"
@@ -96,6 +97,7 @@ int main(int argc, char** argv) {
         auto* usage = w.findChild<UsageTab*>();
         auto* model = w.findChild<IfaceTab*>()->model();
         auto* combo = graph->findChild<QComboBox*>();
+        w.show();
         hello(w, path);
         CHECK(until([&] { return combo->count() == 14; }));
         settle(200);
@@ -127,6 +129,56 @@ int main(int argc, char** argv) {
         sqlite3_close(raw);
         w.findChild<QTimer*>(QStringLiteral("historyRefresh"))->start(100);
         CHECK(until([&] { return lists_app(usage, QStringLiteral("/usr/bin/git")); }, 3000));
+    }
+
+    // Hidden in the tray, the window asks for nothing it cannot show: only the
+    // data cap, now and then, which the tray icon is coloured by. Shown again,
+    // it catches up at once instead of at the next tick.
+    {
+        MainWindow w(tmp.filePath(QStringLiteral("sock3")), path);
+        auto* refresh = w.findChild<QTimer*>(QStringLiteral("historyRefresh"));
+        CHECK(refresh);
+        int rounds = 0, quotas = 0;
+        QObject::connect(w.historyStore(), &HistoryStore::totalsBegin, &w, [&] { ++rounds; });
+        QObject::connect(w.historyStore(), &HistoryStore::quota, &w, [&] { ++quotas; });
+        w.setTrayAvailable(true);
+        w.show();
+        hello(w, path);
+        CHECK(until([&] { return rounds > 0; }));
+
+        // Out of sight and back between two ticks: nothing is stale, so
+        // nothing is read. A Wayland compositor can do this many times a second.
+        refresh->start(3'600'000);
+        settle(200);
+        rounds = quotas = 0;
+        for (int i = 0; i < 20; ++i) {
+            w.hide();
+            w.show();
+        }
+        settle(200);
+        CHECK(rounds == 0 && quotas == 0);
+
+        const auto unseen = [&](auto hide, auto show) {
+            hide();
+            settle(200);
+            rounds = quotas = 0;
+            int ticks = 0;
+            const auto c = QObject::connect(refresh, &QTimer::timeout, &w, [&] { ++ticks; });
+            refresh->start(20);
+            CHECK(until([&] { return ticks >= 30; }));
+            refresh->start(3'600'000);
+            settle(200);
+            QObject::disconnect(c);
+            CHECK(rounds == 0);
+            CHECK(quotas == ticks / 6);
+            show();
+            CHECK(until([&] { return rounds == 1; }));
+            settle(200);
+            CHECK(rounds == 1);
+        };
+        unseen([&] { w.close(); }, [&] { w.show(); });
+        // Minimised is as unseen as hidden.
+        unseen([&] { w.showMinimized(); }, [&] { w.showNormal(); });
     }
 
     // No database: the window says the total is unavailable, not "…" for ever.
