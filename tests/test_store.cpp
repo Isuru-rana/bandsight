@@ -2,6 +2,7 @@
 // Store's handling of the files it is pointed at. Group bandsight reads the
 // database and never writes it. Before 0.8.0 the directory and the files were
 // group-writable, so nothing in it may be followed as a symlink either.
+#include <fcntl.h>
 #include <grp.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -9,7 +10,9 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
+#include <vector>
 
 #include "check.h"
 #include "core/history_db.h"
@@ -82,11 +85,13 @@ void sidecar_symlink_not_chmodded() {
     write_file(dir + "/target", "secret", 0600);
     CHECK(::symlink((dir + "/target").c_str(), (dir + "/db-wal").c_str()) == 0);
 
+    bool threw = false;
     try {
         Store s(dir + "/db");
-        s.migrate();   // SQLite refuses the symlinked WAL; that may throw
     } catch (const std::exception&) {
+        threw = true;
     }
+    CHECK(threw);
     CHECK(mode_of(dir + "/target") == 0600);
     CHECK(size_of(dir + "/target") == 6);
     remove_all(dir);
@@ -159,6 +164,58 @@ void members_read_without_writing() {
     CHECK(size_of(dir + "/db-wal") > 0);
     CHECK(member_reads(dir, "3") == 1);
     remove_all(dir);
+}
+
+// Files another user owns, from when the directory was group-writable: their
+// owner could undo any chmod, so the daemon works from its own copies, with
+// nothing lost. Needs root, to give files away.
+void files_of_other_users_are_replaced() {
+    if (::geteuid() != 0) {
+        std::fprintf(stderr, "files_of_other_users_are_replaced: skipped, needs root\n");
+        return;
+    }
+    const auto uid_of = [](const std::string& p) {
+        struct stat st{};
+        return ::lstat(p.c_str(), &st) == 0 ? static_cast<long>(st.st_uid) : -1L;
+    };
+    // Each set of files given away, and all of them.
+    for (const std::vector<const char*>& given :
+         std::vector<std::vector<const char*>>{{"/db"}, {"/db-wal"}, {"/db-shm"},
+                                               {"/db", "/db-wal", "/db-shm"}}) {
+        const std::string dir = make_dir();
+        CHECK(!dir.empty());
+        const pid_t pid = ::fork();
+        if (pid == 0) {
+            Store s(dir + "/db");
+            s.migrate();
+            s.set_config("cap_bytes", "7");
+            ::_exit(0);   // no destructor: the row is only in the WAL
+        }
+        ::waitpid(pid, nullptr, 0);
+        CHECK(size_of(dir + "/db-wal") > 0);
+        for (const char* n : given) {
+            CHECK(::chown((dir + n).c_str(), 65534, 0) == 0);
+            CHECK(::chmod((dir + n).c_str(), 0660) == 0);
+        }
+        const int held = ::open((dir + given[0]).c_str(), O_RDWR);   // still open for writing
+        {
+            Store s(dir + "/db");
+            s.migrate();
+            CHECK(s.get_config("cap_bytes", "0") == "7");
+            for (const char* n : {"/db", "/db-wal", "/db-shm"}) {
+                CHECK(uid_of(dir + n) == 0);
+                CHECK(mode_of(dir + n) == 0640);
+            }
+            struct stat old{}, now{};
+            CHECK(::fstat(held, &old) == 0 && ::stat((dir + given[0]).c_str(), &now) == 0);
+            CHECK(old.st_ino != now.st_ino);
+        }
+        ::close(held);
+        int left = 0;
+        for ([[maybe_unused]] const auto& e : std::filesystem::directory_iterator(dir)) ++left;
+        CHECK(left == 3);   // no working copy stays behind
+        remove_all(dir);
+    }
 }
 
 // A GUI left open across a daemon restart, which is every package upgrade: it
@@ -242,6 +299,7 @@ int main() {
     sidecar_symlink_not_chmodded();
     files_are_0640();
     members_read_without_writing();
+    files_of_other_users_are_replaced();
     open_reader_survives_a_restart();
     triggers_do_not_run();
     if (g_failures) std::fprintf(stderr, "%d check(s) failed\n", g_failures);

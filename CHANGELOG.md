@@ -14,6 +14,7 @@ is also the text of its [GitHub release](https://github.com/Isuru-rana/bandsight
 - All binaries built with stack protection, fortified calls and full RELRO
 
 ### Fixed
+- The daemon did not start again after Bandsight was opened while it was stopped
 - Many quick connections to the control socket could delay sampling and fill the journal
 
 ### Removed

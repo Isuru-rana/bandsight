@@ -3,6 +3,7 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <cerrno>
 #include <cstdio>
@@ -98,9 +99,63 @@ CREATE TABLE IF NOT EXISTS rollup_state(res INTEGER PRIMARY KEY, last_ts INTEGER
 CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 )SQL";
 
+[[noreturn]] void fail(const std::string& what, const std::string& path) {
+    const std::string why = std::strerror(errno);
+    throw std::runtime_error("Store: " + what + " " + path + ": " + why);
+}
+
+// Replaces the file at path with a copy of it that this user owns. The copy is
+// complete before it takes the name, so a stop at any point leaves one or the
+// other, and they are the same bytes.
+void replace_with_own_copy(const std::string& path) {
+    const std::string copy = path + ".new";
+    const int in = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (in < 0) fail("cannot take over", path);
+    ::unlink(copy.c_str());   // from a run that was stopped here
+    const int out = ::open(copy.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0640);
+    bool ok = out >= 0;
+    char buf[65536];
+    ssize_t n = 0;
+    while (ok && (n = ::read(in, buf, sizeof(buf))) > 0) ok = ::write(out, buf, n) == n;
+    ok = ok && n == 0 && ::fsync(out) == 0 && ::rename(copy.c_str(), path.c_str()) == 0;
+    const int err = errno;
+    ::close(in);
+    if (out >= 0) ::close(out);
+    if (!ok) {
+        ::unlink(copy.c_str());
+        errno = err;
+        fail("cannot take over", path);
+    }
+}
+
+// Before 0.8.0 group members could create files in the state directory, and a
+// GUI opened while no daemon ran did: it left a -wal and -shm of its own. The
+// owner of a file can always change its mode back, and the daemon may not even
+// be allowed to open it, so it works only from files it owns.
+void own_files(const std::string& path) {
+    for (const char* suffix : {"-wal", "", "-shm"}) {
+        const std::string p = path + suffix;
+        struct stat st{};
+        if (::lstat(p.c_str(), &st) != 0) {
+            if (errno == ENOENT) continue;
+            fail("cannot read", p);
+        }
+        // Anything but a regular file is refused further on.
+        if (st.st_uid == ::geteuid() || !S_ISREG(st.st_mode)) continue;
+        // SQLite rebuilds the -shm from the -wal, and an empty -wal holds nothing.
+        const bool disposable = std::strcmp(suffix, "-shm") == 0 ||
+                                (std::strcmp(suffix, "-wal") == 0 && st.st_size == 0);
+        if (!disposable) replace_with_own_copy(p);
+        else if (::unlink(p.c_str()) != 0) fail("cannot replace", p);
+        std::fprintf(stderr, "bandsightd: %s belonged to uid %u; replaced it\n", p.c_str(),
+                     static_cast<unsigned>(st.st_uid));
+    }
+}
+
 }  // namespace
 
 Store::Store(const std::string& path) {
+    if (path != ":memory:") own_files(path);
     // NOFOLLOW: before 0.8.0 the state directory was writable by group
     // bandsight, so a member could have replaced the database with a symlink,
     // and the root daemon would create or rewrite whatever file it points at.
@@ -116,19 +171,19 @@ Store::Store(const std::string& path) {
     // this root process works from. SQLite creates sidecars with the db file's
     // mode, so fixing the db here covers fresh files; the explicit sidecar
     // chmods heal databases an older daemon left behind. ENOENT on a sidecar is
-    // expected (they appear lazily, on first write) and must stay silent; any
-    // other failure is logged, matching UnixSocketControl::start()'s chmod
-    // handling.
+    // expected (they appear lazily, on first write). Any other failure is fatal:
+    // running on would leave the file writable by the group.
     //
-    // Never through a symlink: a planted "bandsight.db-wal -> /some/root/file"
-    // made this root process chmod that file. A symlink is refused (EOPNOTSUPP)
-    // and logged; SQLite refuses to use one as well.
+    // Never through a symlink, which would change some other file's mode. One
+    // is refused here (EOPNOTSUPP), and SQLite refuses to use one as well.
     if (path != ":memory:") {
         for (const std::string& p : {path, path + "-wal", path + "-shm"}) {
             if (::fchmodat(AT_FDCWD, p.c_str(), 0640, AT_SYMLINK_NOFOLLOW) != 0 &&
                 errno != ENOENT) {
-                std::fprintf(stderr, "bandsightd: chmod(%s, 0640) failed: %s\n", p.c_str(),
-                             std::strerror(errno));
+                const int err = errno;
+                sqlite3_close(db_);
+                errno = err;
+                fail("cannot set mode 0640 on", p);
             }
         }
     }
