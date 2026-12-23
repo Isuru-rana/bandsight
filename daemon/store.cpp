@@ -132,8 +132,11 @@ void replace_with_own_copy(const std::string& path) {
 // GUI opened while no daemon ran did: it left a -wal and -shm of its own. The
 // owner of a file can always change its mode back, and the daemon may not even
 // be allowed to open it, so it works only from files it owns.
+//
+// Its own files stay in place even if they were group-writable: a running GUI
+// does not reopen the database, and would show old history from then on.
 void own_files(const std::string& path) {
-    for (const char* suffix : {"-wal", "", "-shm"}) {
+    for (const char* suffix : {"-journal", "-wal", "", "-shm"}) {
         const std::string p = path + suffix;
         struct stat st{};
         if (::lstat(p.c_str(), &st) != 0) {
@@ -143,7 +146,10 @@ void own_files(const std::string& path) {
         // Anything but a regular file is refused further on.
         if (st.st_uid == ::geteuid() || !S_ISREG(st.st_mode)) continue;
         // SQLite rebuilds the -shm from the -wal, and an empty -wal holds nothing.
+        // A -journal is not the daemon's, which uses WAL, and SQLite would play
+        // it back into the database.
         const bool disposable = std::strcmp(suffix, "-shm") == 0 ||
+                                std::strcmp(suffix, "-journal") == 0 ||
                                 (std::strcmp(suffix, "-wal") == 0 && st.st_size == 0);
         if (!disposable) replace_with_own_copy(p);
         else if (::unlink(p.c_str()) != 0) fail("cannot replace", p);

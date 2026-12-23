@@ -47,7 +47,7 @@ void write_file(const std::string& p, const char* text, mode_t mode) {
 }
 
 void remove_all(const std::string& dir) {
-    for (const char* n : {"/db", "/db-wal", "/db-shm", "/target", "/link.db", "/plain.db",
+    for (const char* n : {"/db", "/db-wal", "/db-shm", "/db-journal", "/target", "/link.db", "/plain.db",
                           "/plain.db-wal", "/plain.db-shm"})
         ::unlink((dir + n).c_str());
     ::rmdir(dir.c_str());
@@ -218,6 +218,42 @@ void files_of_other_users_are_replaced() {
     }
 }
 
+// A rollback journal of another user is dropped, not played back. The daemon
+// uses WAL and leaves none, and SQLite would write its pages into the database.
+void journal_of_another_user_is_dropped() {
+    if (::geteuid() != 0) {
+        std::fprintf(stderr, "journal_of_another_user_is_dropped: skipped, needs root\n");
+        return;
+    }
+    const std::string dir = make_dir();
+    CHECK(!dir.empty());
+    {
+        Store s(dir + "/db");
+        s.migrate();
+        s.set_config("cap_bytes", "7");
+    }
+    const pid_t pid = ::fork();
+    if (pid == 0) {   // the database says 8, and the journal would undo that
+        sqlite3* raw = nullptr;
+        sqlite3_open((dir + "/db").c_str(), &raw);
+        sqlite3_exec(raw, "PRAGMA journal_mode=DELETE; BEGIN IMMEDIATE; "
+                          "UPDATE config SET value='8' WHERE key='cap_bytes'",
+                     nullptr, nullptr, nullptr);
+        sqlite3_db_cacheflush(raw);
+        ::_exit(0);
+    }
+    ::waitpid(pid, nullptr, 0);
+    CHECK(size_of(dir + "/db-journal") > 0);
+    CHECK(::chown((dir + "/db-journal").c_str(), 65534, 65534) == 0);
+    {
+        Store s(dir + "/db");
+        s.migrate();
+        CHECK(s.get_config("cap_bytes", "0") == "8");
+    }
+    CHECK(size_of(dir + "/db-journal") == -1);
+    remove_all(dir);
+}
+
 // A GUI left open across a daemon restart, which is every package upgrade: it
 // opened the files while no daemon ran, and must still see what the new one
 // writes. The reader is a process of its own, asked over a pipe.
@@ -300,6 +336,7 @@ int main() {
     files_are_0640();
     members_read_without_writing();
     files_of_other_users_are_replaced();
+    journal_of_another_user_is_dropped();
     open_reader_survives_a_restart();
     triggers_do_not_run();
     if (g_failures) std::fprintf(stderr, "%d check(s) failed\n", g_failures);
