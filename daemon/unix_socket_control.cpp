@@ -27,6 +27,15 @@ constexpr std::size_t kMaxCommandBytes = 64 * 1024;
 // per-tick netlink socket could not be created and interface accounting
 // stopped.
 constexpr std::size_t kMaxClients = 64;
+
+// Connections taken per poll(). The rest stay queued and are reported again at
+// once, so a client waits microseconds, and the only thread is back in time for
+// the next tick.
+constexpr int kMaxAcceptsPerPoll = 4;
+
+// Journal lines a minute about clients, so that the journal does not grow with
+// the number of connections.
+constexpr int kMaxClientLogsPerMinute = 10;
 }  // namespace
 
 UnixSocketControl::UnixSocketControl(std::string socket_path)
@@ -166,8 +175,27 @@ void UnixSocketControl::broadcast_to(const std::string& topic, const std::string
     for (int fd : fds) send_framed(fd, framed);
 }
 
+bool UnixSocketControl::may_log() {
+    const auto now = std::chrono::steady_clock::now();
+    if (now - log_since_ >= std::chrono::minutes(1)) {
+        if (log_suppressed_ > 0)
+            std::fprintf(stderr, "bandsightd: %llu more message(s) about control clients "
+                                 "not logged\n",
+                         static_cast<unsigned long long>(log_suppressed_));
+        log_since_ = now;
+        log_count_ = 0;
+        log_suppressed_ = 0;
+    }
+    if (log_count_ < kMaxClientLogsPerMinute) {
+        ++log_count_;
+        return true;
+    }
+    ++log_suppressed_;
+    return false;
+}
+
 void UnixSocketControl::accept_clients() {
-    for (;;) {
+    for (int i = 0; i < kMaxAcceptsPerPoll; ++i) {
         const int fd = ::accept4(listen_fd_, nullptr, nullptr,
                                  SOCK_CLOEXEC | SOCK_NONBLOCK);
         if (fd < 0) {
@@ -191,7 +219,7 @@ void UnixSocketControl::accept_clients() {
         }
 
         if (clients_.size() >= kMaxClients) {
-            if (!refusing_logged_) {
+            if (!refusing_logged_ && may_log()) {
                 std::fprintf(stderr, "bandsightd: %zu control clients connected; "
                                      "refusing more\n", clients_.size());
                 refusing_logged_ = true;
@@ -205,7 +233,7 @@ void UnixSocketControl::accept_clients() {
         // full credential set including supplementary groups.
         struct ucred cred{};
         socklen_t len = sizeof(cred);
-        if (::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0) {
+        if (::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0 && may_log()) {
             std::fprintf(stderr, "bandsightd: client connected pid=%d uid=%d\n",
                          cred.pid, cred.uid);
         }
@@ -287,9 +315,10 @@ void UnixSocketControl::handle_readable(int fd) {
             // can reach the socket can end the collector. Commands are tens of
             // bytes; anything past the cap is not a command being assembled.
             if (it->second.inbuf.size() > kMaxCommandBytes) {
-                std::fprintf(stderr,
-                             "bandsightd: client sent %zu bytes with no newline; "
-                             "dropping it\n", it->second.inbuf.size());
+                if (may_log())
+                    std::fprintf(stderr,
+                                 "bandsightd: client sent %zu bytes with no newline; "
+                                 "dropping it\n", it->second.inbuf.size());
                 drop(fd);
                 return;
             }

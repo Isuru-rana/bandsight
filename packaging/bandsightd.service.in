@@ -20,8 +20,10 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 RuntimeDirectory=bandsightd
 RuntimeDirectoryMode=0750
 StateDirectory=bandsight
-StateDirectoryMode=0770
-UMask=0007
+# Group bandsight reads the history and changes nothing in it: every setting
+# goes through the control socket, which allows only two of them.
+StateDirectoryMode=0750
+UMask=0027
 MemoryMax=128M
 Restart=on-failure
 RestartSec=5

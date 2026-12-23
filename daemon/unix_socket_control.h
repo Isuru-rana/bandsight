@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <chrono>
+#include <cstdint>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -33,6 +34,9 @@ private:
     void handle_command(int fd, const std::string& line);
     void drop(int fd);
     void send_framed(int fd, const std::string& framed);
+    // False once this minute's lines about clients are used up. The rest are
+    // counted, and the count is logged when the next minute's first line is.
+    bool may_log();
 
     std::string path_;
     // Only a successful bind() makes this socket ours to remove. Set there, so a
@@ -51,6 +55,9 @@ private:
     std::chrono::steady_clock::time_point accept_resume_at_{};
     // Logs the first refusal past kMaxClients, not every one; reset by drop().
     bool refusing_logged_ = false;
+    std::chrono::steady_clock::time_point log_since_{};
+    int log_count_ = 0;
+    std::uint64_t log_suppressed_ = 0;
 };
 
 }  // namespace bandsight

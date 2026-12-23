@@ -101,9 +101,9 @@ CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 }  // namespace
 
 Store::Store(const std::string& path) {
-    // NOFOLLOW: the state directory is writable by group bandsight, so a
-    // member could replace the database with a symlink, and the root daemon
-    // would then create or rewrite whatever file it points at.
+    // NOFOLLOW: before 0.8.0 the state directory was writable by group
+    // bandsight, so a member could have replaced the database with a symlink,
+    // and the root daemon would create or rewrite whatever file it points at.
     if (sqlite3_open_v2(path.c_str(), &db_,
                         SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW,
                         nullptr) != SQLITE_OK) {
@@ -111,29 +111,38 @@ Store::Store(const std::string& path) {
         sqlite3_close(db_);
         throw std::runtime_error("Store: " + msg);
     }
-    // Group members (the GUI) must be able to run read-only WAL recovery after
-    // an unclean daemon stop, which needs write access to -wal/-shm. SQLite
-    // creates sidecars with the db file's mode, so fixing the db here covers
-    // fresh files; the explicit sidecar chmods heal existing deployments.
-    // ENOENT on a sidecar is expected (they appear lazily, on first write) and
-    // must stay silent; any other failure is logged, matching
-    // UnixSocketControl::start()'s chmod handling.
+    // Group members (the GUI) read, and only read: their changes go through the
+    // control socket and its set_config allowlist, never straight into a file
+    // this root process works from. SQLite creates sidecars with the db file's
+    // mode, so fixing the db here covers fresh files; the explicit sidecar
+    // chmods heal databases an older daemon left behind. ENOENT on a sidecar is
+    // expected (they appear lazily, on first write) and must stay silent; any
+    // other failure is logged, matching UnixSocketControl::start()'s chmod
+    // handling.
     //
-    // Never through a symlink. Group members can create files in the state
-    // directory, and a planted "bandsight.db-wal -> /some/root/file" made this
-    // root process chmod that file 0660. A symlink is refused (EOPNOTSUPP) and
-    // logged; SQLite refuses to use one as well.
+    // Never through a symlink: a planted "bandsight.db-wal -> /some/root/file"
+    // made this root process chmod that file. A symlink is refused (EOPNOTSUPP)
+    // and logged; SQLite refuses to use one as well.
     if (path != ":memory:") {
         for (const std::string& p : {path, path + "-wal", path + "-shm"}) {
-            if (::fchmodat(AT_FDCWD, p.c_str(), 0660, AT_SYMLINK_NOFOLLOW) != 0 &&
+            if (::fchmodat(AT_FDCWD, p.c_str(), 0640, AT_SYMLINK_NOFOLLOW) != 0 &&
                 errno != ENOENT) {
-                std::fprintf(stderr,
-                             "bandsightd: chmod(%s, 0660) failed: %s; group readers may not be "
-                             "able to recover the WAL\n",
-                             p.c_str(), std::strerror(errno));
+                std::fprintf(stderr, "bandsightd: chmod(%s, 0640) failed: %s\n", p.c_str(),
+                             std::strerror(errno));
             }
         }
     }
+    // A reader that can write nothing cannot create the -wal and -shm files it
+    // needs, so a clean stop must leave them. Otherwise closing the last
+    // connection deletes them, and history is unreadable until the next start.
+    // The size limit is what empties the -wal on that close.
+    int keep_wal = 1;
+    sqlite3_file_control(db_, "main", SQLITE_FCNTL_PERSIST_WAL, &keep_wal);
+    exec("PRAGMA journal_size_limit=8388608");
+    // The daemon's schema has no triggers and no views, so none may run.
+    sqlite3_db_config(db_, SQLITE_DBCONFIG_ENABLE_TRIGGER, 0, static_cast<int*>(nullptr));
+    sqlite3_db_config(db_, SQLITE_DBCONFIG_ENABLE_VIEW, 0, static_cast<int*>(nullptr));
+    sqlite3_db_config(db_, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, static_cast<int*>(nullptr));
     // auto_vacuum only takes effect on a database with no tables yet, so it
     // must run before migrate() creates the schema. incremental_vacuum (run
     // daily alongside the rollup, see rollup.cpp) is a silent no-op without

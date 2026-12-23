@@ -192,6 +192,59 @@ void second_instance_refused() {
     if (c >= 0) ::close(c);
 }
 
+// A burst of connections is taken a few at a time: the daemon's one thread
+// also has the next second to count.
+void accepts_are_bounded_per_poll() {
+    UnixSocketControl srv(g_path);
+    CHECK(srv.start());
+    srv.set_hello(frame("{}"));
+    std::vector<int> fds;
+    for (int i = 0; i < 8; ++i) fds.push_back(connect_client());   // the listen backlog
+    const auto greeted = [&] {
+        int n = 0;
+        for (int fd : fds) {
+            pollfd p{fd, POLLIN, 0};
+            n += ::poll(&p, 1, 0) == 1;
+        }
+        return n;
+    };
+    srv.poll(0);
+    CHECK(greeted() == 4);
+    srv.poll(0);
+    CHECK(greeted() == 8);
+    for (int fd : fds) ::close(fd);
+}
+
+// Many connections write a few journal lines, not one each.
+void connection_log_is_bounded() {
+    const std::string log = g_path + ".log";
+    const int saved = ::dup(2);
+    const int out = ::open(log.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
+    CHECK(out >= 0);
+    ::dup2(out, 2);
+    ::close(out);
+    {
+        UnixSocketControl srv(g_path);
+        srv.start();
+        for (int i = 0; i < 300; ++i) {
+            const int c = connect_client();
+            srv.poll(0);
+            ::close(c);
+            srv.poll(0);
+        }
+    }
+    ::dup2(saved, 2);
+    ::close(saved);
+    int lines = 0;
+    if (FILE* f = std::fopen(log.c_str(), "r")) {
+        char buf[512];
+        while (std::fgets(buf, sizeof(buf), f)) lines += std::string(buf).find("client connected") != std::string::npos;
+        std::fclose(f);
+    }
+    ::unlink(log.c_str());
+    CHECK(lines > 0 && lines <= 10);
+}
+
 }  // namespace
 
 int main() {
@@ -205,6 +258,8 @@ int main() {
     no_newline_dropped();
     client_cap();
     second_instance_refused();
+    accepts_are_bounded_per_poll();
+    connection_log_is_bounded();
     // Each instance removed the socket it bound.
     struct stat st{};
     CHECK(::stat(g_path.c_str(), &st) != 0);

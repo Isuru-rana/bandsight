@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Store's handling of the files it is pointed at. The state directory is
-// writable by group bandsight while the daemon runs as root, so nothing in it
-// may be followed as a symlink.
+// Store's handling of the files it is pointed at. Group bandsight reads the
+// database and never writes it. Before 0.8.0 the directory and the files were
+// group-writable, so nothing in it may be followed as a symlink either.
+#include <grp.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <cstdio>
@@ -10,6 +12,7 @@
 #include <string>
 
 #include "check.h"
+#include "core/history_db.h"
 #include "store.h"
 
 using namespace bandsight;
@@ -89,17 +92,146 @@ void sidecar_symlink_not_chmodded() {
     remove_all(dir);
 }
 
-// The ordinary case still works: a plain file is made group read-write.
-void plain_db_is_0660() {
+// The database and its sidecars are group readable and not group writable,
+// also when an older daemon left them 0660.
+void files_are_0640() {
     const std::string dir = make_dir();
     CHECK(!dir.empty());
-    write_file(dir + "/plain.db", "", 0600);
+    write_file(dir + "/plain.db", "", 0660);
     {
         Store s(dir + "/plain.db");
         s.migrate();
         CHECK(s.schema_version() == 3);
+        for (const char* n : {"/plain.db", "/plain.db-wal", "/plain.db-shm"})
+            ::chmod((dir + n).c_str(), 0660);
+        Store again(dir + "/plain.db");
+        for (const char* n : {"/plain.db", "/plain.db-wal", "/plain.db-shm"})
+            CHECK(mode_of(dir + n) == 0640);
     }
-    CHECK(mode_of(dir + "/plain.db") == 0660);
+    remove_all(dir);
+}
+
+// What a group member gets: the directory and the files readable, neither
+// writable. Reads the cap through the GUI's own reader, as another user when
+// the test runs as root (root ignores file modes). 1 = read, 0 = not.
+int member_reads(const std::string& dir, const std::string& want) {
+    for (const char* n : {"/db", "/db-wal", "/db-shm"}) ::chmod((dir + n).c_str(), 0444);
+    ::chmod(dir.c_str(), 0555);
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+        if (::geteuid() == 0 &&
+            (::setgroups(0, nullptr) != 0 || ::setgid(65534) != 0 || ::setuid(65534) != 0))
+            ::_exit(3);
+        core::HistoryDb d;
+        ::_exit(d.open(dir + "/db") && d.config_value("cap_bytes") == want ? 1 : 0);
+    }
+    int status = 0;
+    ::waitpid(pid, &status, 0);
+    ::chmod(dir.c_str(), 0755);
+    for (const char* n : {"/db", "/db-wal", "/db-shm"}) ::chmod((dir + n).c_str(), 0640);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+// History stays readable without write access to anything: while the daemon
+// runs, after it stopped, and after it was killed with rows only in the WAL.
+void members_read_without_writing() {
+    const std::string dir = make_dir();
+    CHECK(!dir.empty());
+    {
+        Store s(dir + "/db");
+        s.migrate();
+        s.set_config("cap_bytes", "1");
+        CHECK(member_reads(dir, "1") == 1);
+        s.set_config("cap_bytes", "2");
+        CHECK(member_reads(dir, "2") == 1);
+    }
+    CHECK(member_reads(dir, "2") == 1);
+    CHECK(size_of(dir + "/db-wal") == 0);   // checkpointed, not left at full size
+
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+        Store s(dir + "/db");
+        s.set_config("cap_bytes", "3");
+        ::_exit(0);   // no destructor: a crash
+    }
+    int status = 0;
+    ::waitpid(pid, &status, 0);
+    CHECK(size_of(dir + "/db-wal") > 0);
+    CHECK(member_reads(dir, "3") == 1);
+    remove_all(dir);
+}
+
+// A GUI left open across a daemon restart, which is every package upgrade: it
+// opened the files while no daemon ran, and must still see what the new one
+// writes. The reader is a process of its own, asked over a pipe.
+void open_reader_survives_a_restart() {
+    const std::string dir = make_dir();
+    CHECK(!dir.empty());
+    {
+        Store s(dir + "/db");
+        s.migrate();
+        s.set_config("cap_bytes", "1");
+    }
+    for (const char* n : {"/db", "/db-wal", "/db-shm"}) ::chmod((dir + n).c_str(), 0444);
+    ::chmod(dir.c_str(), 0755);
+    int ask[2], tell[2];
+    CHECK(::pipe(ask) == 0 && ::pipe(tell) == 0);
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+        ::close(ask[1]);
+        // As root: another user, still in the files' group.
+        if (::geteuid() == 0 && (::setgroups(0, nullptr) != 0 || ::setuid(65534) != 0)) ::_exit(3);
+        core::HistoryDb d;
+        d.open(dir + "/db");
+        char c;
+        while (::read(ask[0], &c, 1) == 1) {
+            const std::string v = d.config_value("cap_bytes").value_or("?");
+            if (::write(tell[1], v.data(), 1) != 1) break;
+        }
+        ::_exit(0);
+    }
+    ::close(ask[0]);
+    const auto read_cap = [&] {
+        char c = '!';
+        return ::write(ask[1], "?", 1) == 1 && ::read(tell[0], &c, 1) == 1 ? c : '!';
+    };
+    CHECK(read_cap() == '1');
+    for (const char* n : {"/db", "/db-wal", "/db-shm"}) ::chmod((dir + n).c_str(), 0640);
+    for (const char* cap : {"2", "3"}) {   // two restarts
+        Store s(dir + "/db");
+        s.migrate();
+        s.set_config("cap_bytes", cap);
+        CHECK(read_cap() == cap[0]);
+        s.upsert_app("/bin/x", "x", "");
+        CHECK(read_cap() == cap[0]);
+    }
+    CHECK(read_cap() == '3');
+    ::close(ask[1]);
+    ::close(tell[0]);
+    ::close(tell[1]);
+    ::waitpid(pid, nullptr, 0);
+    remove_all(dir);
+}
+
+// The daemon's schema has no triggers; one that is in the file never runs.
+void triggers_do_not_run() {
+    const std::string dir = make_dir();
+    CHECK(!dir.empty());
+    {
+        Store s(dir + "/db");
+        s.migrate();
+        s.upsert_iface(2, "eth0", "physical");
+    }
+    sqlite3* raw = nullptr;
+    CHECK(sqlite3_open((dir + "/db").c_str(), &raw) == SQLITE_OK);
+    CHECK(sqlite3_exec(raw, "CREATE TRIGGER t AFTER INSERT ON iface_samples BEGIN "
+                            "INSERT INTO config VALUES('ran', '1'); END",
+                       nullptr, nullptr, nullptr) == SQLITE_OK);
+    sqlite3_close(raw);
+    Store s(dir + "/db");
+    s.migrate();
+    s.write_samples(1700000000, {{2, 10, 20}}, {}, {}, {});
+    CHECK(s.get_config("ran", "no") == "no");
     remove_all(dir);
 }
 
@@ -108,7 +240,10 @@ void plain_db_is_0660() {
 int main() {
     db_symlink_refused();
     sidecar_symlink_not_chmodded();
-    plain_db_is_0660();
+    files_are_0640();
+    members_read_without_writing();
+    open_reader_survives_a_restart();
+    triggers_do_not_run();
     if (g_failures) std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     else std::printf("test_store: all checks passed\n");
     return g_failures ? 1 : 0;
